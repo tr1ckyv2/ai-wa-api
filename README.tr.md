@@ -288,7 +288,16 @@ Bunların hepsi `.gitignore` ile dışarıda tutulur. `config.json`, `auth/` ve 
   journalctl -u ai-wa-api -f
   ```
 
-  `llama-server`'ı ayrıca başlat (örneğin `start-llama.sh` ile). systemd yalnızca Linux içindir; macOS'ta `./start-bot.sh` komutunu arka planda çalıştır ya da bir `launchd` ajanı kullan.
+  `llama-server`'ı ayrıca başlat (örneğin `start-llama.sh` ile). systemd yalnızca Linux içindir; macOS'ta aşağıdaki `ai-wa-api.plist` dosyasını kullan.
+- `ai-wa-api.plist`: macOS için örnek launchd ajanı. Botu girişte başlatır ve durduğunda yeniden başlatır. Önce Node.js yolunu (`which node`) ve `WorkingDirectory` alanını düzenle, sonra:
+
+  ```bash
+  mkdir -p ~/Library/LaunchAgents
+  cp ai-wa-api.plist ~/Library/LaunchAgents/
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai-wa-api.plist
+  ```
+
+  `llama-server`'ı ayrıca başlat. Ajanı durdurup kaldırmak için: `launchctl bootout gui/$(id -u)/ai-wa-api` ve plist dosyasını `~/Library/LaunchAgents/` klasöründen sil. Çıktılar `/tmp/ai-wa-api-launchd.out.log` ve `/tmp/ai-wa-api-launchd.err.log` dosyalarına yazılır.
 
 ## Özelleştirme
 

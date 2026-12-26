@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Example launchd agent for the bot on macOS.
+     1. Replace /Users/youruser and /usr/local/bin/node with your paths.
+        Run "which node" to find Node.js (Apple Silicon Homebrew often uses /opt/homebrew/bin/node).
+     2. Start llama-server separately (for example with ./start-llama.sh).
+     3. Install:
+        mkdir -p ~/Library/LaunchAgents
+        cp ai-wa-api.plist ~/Library/LaunchAgents/
+        launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai-wa-api.plist
+        launchctl enable gui/$(id -u)/ai-wa-api
+     4. Stop and remove:
+        launchctl bootout gui/$(id -u)/ai-wa-api
+        rm ~/Library/LaunchAgents/ai-wa-api.plist
+     Output goes to /tmp/ai-wa-api-launchd.out.log and /tmp/ai-wa-api-launchd.err.log.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ai-wa-api</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/node</string>
+    <string>index.js</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/youruser/ai-wa-api</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/ai-wa-api-launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/ai-wa-api-launchd.err.log</string>
+</dict>
+</plist>

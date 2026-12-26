@@ -288,7 +288,16 @@ All of these are ignored by `.gitignore`. Never commit `config.json`, `auth/` or
   journalctl -u ai-wa-api -f
   ```
 
-  Start `llama-server` separately (for example with `start-llama.sh`). The systemd unit is Linux only; on macOS run `./start-bot.sh` in the background or use a `launchd` agent.
+  Start `llama-server` separately (for example with `start-llama.sh`). The systemd unit is Linux only; on macOS use `ai-wa-api.plist` below.
+- `ai-wa-api.plist`: example launchd agent for macOS. It starts the bot at login and restarts it when it stops. Edit the Node.js path (`which node`) and `WorkingDirectory` first, then:
+
+  ```bash
+  mkdir -p ~/Library/LaunchAgents
+  cp ai-wa-api.plist ~/Library/LaunchAgents/
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai-wa-api.plist
+  ```
+
+  Start `llama-server` separately. To stop and remove the agent: `launchctl bootout gui/$(id -u)/ai-wa-api` and delete the plist from `~/Library/LaunchAgents/`. Output goes to `/tmp/ai-wa-api-launchd.out.log` and `/tmp/ai-wa-api-launchd.err.log`.
 
 ## Customization
 
