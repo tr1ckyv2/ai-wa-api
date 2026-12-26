@@ -30,6 +30,7 @@
       "recallNoTerm": "No search term found; search with a more specific word.",
       "recallNoHits": "Nothing related to that was found in earlier chats.",
       "ownerOnly": "This tool can only be used on the account owner's own messages.",
+      "pcDisabled": "PC tools are off. Set enablePcTools: true in config.json to turn them on.",
       "unknownTool": "Unknown tool: {name}",
       "emptyCommand": "The command is empty.",
       "windowsOnly": "This tool only works on a Windows computer.",
@@ -47,6 +48,10 @@
     },
     "logs": {
       "start": "Assistant starting... Model: {model}",
+      "pcToolsOff": "PC tools are off (set enablePcTools: true in config.json to turn them on).",
+      "warnEmptyAllowedIds": "Warning: allowedIds is empty. The bot replies to \".\" messages from everyone; fill allowedIds to allow only people you trust.",
+      "warnEmptyOpIds": "Warning: opIds is empty. OP permissions will not be recognized; fill it in config.json.",
+      "warnEmptyOpChatIds": "Warning: opChatIds (or semaChatIds) is empty. The OP chat will not be recognized; fill it in config.json.",
       "slotLoaded": "{label} memory loaded ({tokens} tokens, {seconds} s).",
       "slotSaved": "{label} memory saved ({tokens} tokens).",
       "slotSaveFailed": "Could not save memory: {error}",
@@ -113,6 +118,7 @@
     "905000000001",
     "100000000000001"
   ],
+  "enablePcTools": false,
   "replyInGroups": false,
   "replyToSelfChat": true,
   "maxHistoryMessages": 8,

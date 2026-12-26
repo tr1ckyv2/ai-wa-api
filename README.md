@@ -13,13 +13,13 @@ The default prompts and tools are in Turkish; you can change the prompts and per
 
 - **Chats on your own computer**: replies to messages that start with `.` in allowed chats; images are downloaded and sent to the vision model.
 - **Three modes**:
-  - **Self chat** ("Message yourself"): the owner talks to the assistant with full access to PC tools.
-  - **Two-person OP chat** (for example, your partner's chat): both the owner writing from their own phone and the OP contact can write. Each message is tagged `[Owner]` or `[Op]` so the model tells them apart. PC tools work only on the owner's own messages.
+  - **Self chat** ("Message yourself"): the owner talks to the assistant with full access to PC tools (when `enablePcTools` is on).
+  - **Two-person OP chat** (for example, your partner's chat): both the owner writing from their own phone and the OP contact can write. Each message is tagged `[Owner]` or `[Op]` so the model tells them apart. PC tools work only on the owner's own messages and need `enablePcTools: true`.
   - **Normal contacts**: the assistant answers as your assistant and does not act as you.
 - **Tools**:
   - `web_search`: weather (Open-Meteo), news and web results (Bing RSS, Google News RSS, Wikipedia). No API keys.
   - `recall_memory`: searches the full chat archive for old details. Used in the OP chat.
-  - `pc_run` and `pc_screenshot` (Windows only, owner only): run PowerShell commands and take screenshots, sent as WhatsApp photos.
+  - `pc_run` and `pc_screenshot` (Windows only, owner only, **off by default**): run PowerShell commands and take screenshots, sent as WhatsApp photos. Turn them on with `enablePcTools: true` in `config.json`.
 - **Memory**: recent history per chat (`memory.json`), a full archive (`arsiv.json`), and a rolling summary for the OP chat (`hafiza-ozet-*.txt`).
 - **KV cache reuse**: the bot saves and restores the llama.cpp slot state, so the system prompt and history are not re-processed on every message.
 - **Anti-repeat**: the bot checks its own recent replies and asks the model to rewrite repeated answers.
@@ -99,6 +99,7 @@ copy config.example.en.json config.json
 | `selfSystemPrompt` | System prompt for the self chat (you talking to your assistant). |
 | `opTurnNote` | Optional note added to every OP contact message. Leave `""` to use the built-in default (or `texts.defaultOpTurnNote`). Use it to set a persona or style for that contact. |
 | `texts` | Optional. Tool descriptions and tool result messages (`tools`), log lines (`logs`), fallback replies (`replies`), extra system prompt lines (`system`), `recallBlock`, summary prompt (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote` and `repeatRetry`. Keys you leave out use the Turkish defaults. `config.example.en.json` contains a full English `texts` object. |
+| `enablePcTools` | Set `true` to turn on `pc_run` and `pc_screenshot` (off by default). They still work only on the owner's own messages. |
 | `replyInGroups` | Set `true` to answer in groups (off by default). |
 | `replyToSelfChat` | Set `true` to answer your own `.` messages in the self chat. |
 | `maxHistoryMessages` | Recent messages kept for normal chats (default 8). |
@@ -243,7 +244,8 @@ All of these are ignored by `.gitignore`. Never commit `config.json`, `auth/` or
 
 ## Security notes
 
-- `pc_run` runs PowerShell commands with your Windows user rights. Treat the owner's WhatsApp account and the `opIds` / `opChatIds` lists as full access to your computer.
+- `pc_run` and `pc_screenshot` are off by default. They work only after you set `enablePcTools: true` in `config.json`, and only on the owner's own messages (self chat, or your own messages in the OP chat). `pc_run` runs PowerShell commands with your Windows user rights. Treat the owner's WhatsApp account and the `opIds` / `opChatIds` lists as full access to your computer.
+- Fill `allowedIds` with only people you trust. When `allowedIds` is empty, the bot answers `.` messages from everyone; the bot prints a warning at startup. It also warns at startup when `opIds` or `opChatIds` is empty.
 - The `auth/` folder is a full WhatsApp login session. Do not share or commit it.
 - This bridge talks to your local model server, but it also fetches web search results from public services (Open-Meteo, Bing, Google News, Wikipedia).
 - WhatsApp automation with unofficial libraries can go against WhatsApp's terms. Use it responsibly and at your own risk.

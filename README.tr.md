@@ -13,13 +13,13 @@ Varsayılan komutlar ve araçlar Türkçedir; kişiliği ve üslubu `config.json
 
 - **Kendi bilgisayarında sohbet**: izin verilen sohbetlerde `.` ile başlayan mesajlara cevap verir; görselleri indirip görüntü destekli modele gönderir.
 - **Üç mod**:
-  - **Self chat** ("Kendine mesaj gönder"): hesap sahibi asistanla konuşur; bilgisayar araçlarına tam erişim vardır.
-  - **İki kişili OP sohbeti** (örneğin sevgilinin sohbeti): hem hesap sahibi kendi telefonundan hem de OP kişi yazabilir. Model ikisini karıştırmasın diye her mesaj `[Sahip]` veya `[OP]` etiketiyle gönderilir. Bilgisayar araçları yalnızca hesap sahibinin kendi mesajlarında çalışır.
+  - **Self chat** ("Kendine mesaj gönder"): hesap sahibi asistanla konuşur; bilgisayar araçlarına tam erişim vardır (`enablePcTools` açıkken).
+  - **İki kişili OP sohbeti** (örneğin sevgilinin sohbeti): hem hesap sahibi kendi telefonundan hem de OP kişi yazabilir. Model ikisini karıştırmasın diye her mesaj `[Sahip]` veya `[OP]` etiketiyle gönderilir. Bilgisayar araçları yalnızca hesap sahibinin kendi mesajlarında çalışır ve `enablePcTools: true` ister.
   - **Normal kişiler**: asistan, hesap sahibinin asistanı olarak cevap verir; onun yerine geçmez.
 - **Araçlar**:
   - `web_search`: hava durumu (Open-Meteo), haberler ve web sonuçları (Bing RSS, Google News RSS, Wikipedia). API anahtarı gerekmez.
   - `recall_memory`: tüm sohbet arşivinde eski detayları arar. OP sohbetinde kullanılır.
-  - `pc_run` ve `pc_screenshot` (yalnızca Windows, yalnızca hesap sahibi): PowerShell komutu çalıştırır ve ekran görüntüsü alır; ekran görüntüsü WhatsApp'a fotoğraf olarak gider.
+  - `pc_run` ve `pc_screenshot` (yalnızca Windows, yalnızca hesap sahibi, **varsayılan olarak kapalı**): PowerShell komutu çalıştırır ve ekran görüntüsü alır; ekran görüntüsü WhatsApp'a fotoğraf olarak gider. Açmak için `config.json` içinde `enablePcTools: true` yap.
 - **Bellek**: her sohbet için son mesajlar (`memory.json`), tam arşiv (`arsiv.json`) ve OP sohbeti için dönen özet (`hafiza-ozet-*.txt`).
 - **KV önbelleği**: bot llama.cpp slot durumunu kaydeder ve geri yükler; böylece sistem promptu ve geçmiş her mesajda baştan işlenmez.
 - **Tekrarı önleme**: bot son cevaplarını kontrol eder ve tekrarlanan cevabı bir kez daha yazdırır.
@@ -99,6 +99,7 @@ copy config.example.en.json config.json
 | `selfSystemPrompt` | Self chat için sistem promptu (sen asistanına yazıyorsun). |
 | `opTurnNote` | OP kişinin her mesajına eklenen isteğe bağlı not. Varsayılan not için `""` bırak (veya `texts.defaultOpTurnNote` yaz). Bu kişi için kişilik veya üslup ayarlamakta kullanılır. |
 | `texts` | İsteğe bağlı. Araç açıklamaları ve araç sonuç mesajları (`tools`), log satırları (`logs`), yedek cevaplar (`replies`), sistem promptuna eklenen satırlar (`system`), `recallBlock`, özet promptu (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote` ve `repeatRetry`. Yazılmayan anahtarlar Türkçe varsayılanları kullanır. `config.example.en.json` tam bir İngilizce `texts` nesnesi içerir. |
+| `enablePcTools` | `pc_run` ve `pc_screenshot` araçlarını açmak için `true` yap (varsayılan kapalı). Yine yalnızca sahibin kendi mesajlarında çalışırlar. |
 | `replyInGroups` | Gruplarda cevap vermek için `true` yap (varsayılan kapalı). |
 | `replyToSelfChat` | Self chat'te kendi `.` mesajlarına cevap vermek için `true` kalsın. |
 | `maxHistoryMessages` | Normal sohbetlerde tutulan son mesaj sayısı (varsayılan 8). |
@@ -243,7 +244,8 @@ Bunların hepsi `.gitignore` ile dışarıda tutulur. `config.json`, `auth/` ve 
 
 ## Güvenlik notları
 
-- `pc_run` PowerShell komutlarını senin Windows kullanıcı yetkilerinle çalıştırır. Sahibin WhatsApp hesabını ve `opIds` / `opChatIds` listelerini bilgisayarına tam erişim olarak düşün.
+- `pc_run` ve `pc_screenshot` varsayılan olarak kapalıdır. Yalnızca `config.json` içinde `enablePcTools: true` yaptıktan sonra ve yalnızca sahibin kendi mesajlarında çalışırlar (self chat veya OP sohbette kendi mesajların). `pc_run` PowerShell komutlarını senin Windows kullanıcı yetkilerinle çalıştırır. Sahibin WhatsApp hesabını ve `opIds` / `opChatIds` listelerini bilgisayarına tam erişim olarak düşün.
+- `allowedIds` listesini yalnızca güvendiğin kişilerle dolu tut. Liste boşsa bot herkesten gelen `.` mesajlarına cevap verir; başlangıçta uyarı yazar. `opIds` veya `opChatIds` boşsa da başlangıçta uyarı verir.
 - `auth/` klasörü tam bir WhatsApp oturumudur. Paylaşma ve commit etme.
 - Bu köprü yerel model sunucunla konuşur ama web arama sonuçlarını herkese açık servislerden de çeker (Open-Meteo, Bing, Google News, Wikipedia).
 - WhatsApp'ı resmî olmayan kütüphanelerle otomatikleştirmek WhatsApp'ın şartlarına aykırı olabilir. Sorumlu kullan, risk sana aittir.

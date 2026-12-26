@@ -29,6 +29,7 @@
     "905000000001",
     "100000000000001"
   ],
+  "enablePcTools": false,
   "replyInGroups": false,
   "replyToSelfChat": true,
   "maxHistoryMessages": 8,

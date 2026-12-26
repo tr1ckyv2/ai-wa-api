@@ -20,6 +20,8 @@ const CONFIG = JSON.parse(fs.readFileSync('config.json', 'utf8'));
 const OWNER_NAME = (CONFIG.owner && CONFIG.owner.name) || 'Owner';
 const OWNER_LABEL = String(OWNER_NAME).trim().split(/\s+/)[0] || 'Owner';
 const OP_NAME = CONFIG.opContactName || 'Contact';
+// Bilgisayar araclari (pc_run, pc_screenshot) varsayilan olarak kapalidir; config.json'da enablePcTools: true ise acilir.
+const PC_TOOLS_ENABLED = CONFIG.enablePcTools === true;
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SPEAKER_TAG_RE = new RegExp(`^\\[(?:${escapeRe(OWNER_LABEL)}|${escapeRe(OP_NAME)})\\]:\\s*`, 'i');
 const OWNER_TAG_RE = new RegExp(`^\\[${escapeRe(OWNER_LABEL)}\\]:`, 'i');
@@ -44,6 +46,7 @@ const DEFAULT_TEXTS = {
     recallNoTerm: 'Arama terimi bulunamadı; daha belirgin bir kelimeyle ara.',
     recallNoHits: 'Eski sohbetlerde bununla ilgili bir şey bulunamadı.',
     ownerOnly: 'Bu araç yalnızca hesap sahibinin kendi mesajlarında kullanılabilir.',
+    pcDisabled: 'Bilgisayar araçları kapalı. Açmak için config.json içinde enablePcTools: true yap.',
     unknownTool: 'Bilinmeyen arac: {name}',
     emptyCommand: 'Komut boş.',
     windowsOnly: 'Bu araç yalnızca Windows bilgisayarda çalışır.',
@@ -61,6 +64,10 @@ const DEFAULT_TEXTS = {
   },
   logs: {
     start: 'Asistan baslatiliyor... Model: {model}',
+    pcToolsOff: 'Bilgisayar araclari kapali (acmak icin config.json icinde enablePcTools: true yap).',
+    warnEmptyAllowedIds: 'Uyari: allowedIds bos. Bot, "." ile baslayan mesajlara herkesten cevap verir; yalnizca guvendigin kisileri eklemek icin allowedIds doldur.',
+    warnEmptyOpIds: 'Uyari: opIds bos. OP yetkileri taninmayacak; config.json icinde doldur.',
+    warnEmptyOpChatIds: 'Uyari: opChatIds (veya semaChatIds) bos. OP sohbeti taninmayacak; config.json icinde doldur.',
     slotLoaded: '{label} hafizasi yuklendi ({tokens} token, {seconds} sn).',
     slotSaved: '{label} hafizasi kaydedildi ({tokens} token).',
     slotSaveFailed: 'Hafiza kaydedilemedi: {error}',
@@ -208,9 +215,26 @@ function pcTools() {
 
 export function toolsFor(isOp, isSelfChat = false) {
   const web = webTools();
-  if (isSelfChat) return [...web, ...pcTools()];
+  const pc = PC_TOOLS_ENABLED ? pcTools() : [];
+  if (isSelfChat) return [...web, ...pc];
   // OP sohbetinde arac listesi sabit kalir (onbellek bozulmasin); bilgisayar araclari yalnizca hesap sahibinin kendi mesajinda calisir.
-  return isOp ? [...web, recallTool(), ...pcTools()] : web;
+  return isOp ? [...web, recallTool(), ...pc] : web;
+}
+
+function listOf(value) {
+  return Array.isArray(value) ? value.filter((x) => String(x ?? '').trim() !== '') : [];
+}
+
+// Baslangicta loglanacak uyarilar: kapali bilgisayar araclari ve bos izin listeleri.
+export function configNotices() {
+  const notices = [];
+  if (!PC_TOOLS_ENABLED) notices.push(T('logs.pcToolsOff'));
+  if (listOf(CONFIG.allowedIds).length === 0) notices.push(T('logs.warnEmptyAllowedIds'));
+  if (listOf(CONFIG.opIds).length === 0) notices.push(T('logs.warnEmptyOpIds'));
+  if (listOf(CONFIG.opChatIds).length === 0 && listOf(CONFIG.semaChatIds).length === 0) {
+    notices.push(T('logs.warnEmptyOpChatIds'));
+  }
+  return notices;
 }
 
 const sentIds = new Set();
@@ -822,10 +846,12 @@ async function runTool(name, args, ctx) {
   }
   if (name === 'recall_memory') return recallArchive(jid, query);
   if (name === 'pc_run') {
+    if (!PC_TOOLS_ENABLED) return T('tools.pcDisabled');
     if (!allowPc) return T('tools.ownerOnly');
     return runPcCommand(args.command);
   }
   if (name === 'pc_screenshot') {
+    if (!PC_TOOLS_ENABLED) return T('tools.pcDisabled');
     if (!allowPc) return T('tools.ownerOnly');
     const shot = await takePcScreenshot();
     if (!shot.file) return shot.error || T('tools.screenshotDefaultFailed');
@@ -842,7 +868,9 @@ export async function askLLM(jid, pushName, userText, ids, isSelfChat, imageData
   const isOp = !isSelfChat && isOpUser(ids);
   const isOwner = isOwnerMessage && isOp;
   const isOpTurn = isOp && !isOwner;
-  const allowPc = isSelfChat || isOwner;
+  // Sahip turlari her zaman 400 token ve 8 tur kullanir; bilgisayar araclari ayrica enablePcTools ister.
+  const ownerTurn = isSelfChat || isOwner;
+  const allowPc = ownerTurn && PC_TOOLS_ENABLED;
   const slotKey = contactSlotKey(ids, isSelfChat);
   await useContactSlot(slotKey);
   const history = memory.get(jid) || [];
@@ -872,13 +900,13 @@ export async function askLLM(jid, pushName, userText, ids, isSelfChat, imageData
   let retriedRepeat = false;
   const screenshots = [];
   // Self chat'te ve sahibin kendi mesajlarinda bilgisayar araclari birden fazla adim gerektirebilir; digerlerinde 3 tur yeterli.
-  const maxRounds = allowPc ? 8 : 3;
+  const maxRounds = ownerTurn ? 8 : 3;
   try {
     for (let round = 0; round < maxRounds; round++) {
       const data = await callLLM(
         messages,
         isOp,
-        allowPc ? 400 : CONFIG.maxReplyTokens,
+        ownerTurn ? 400 : CONFIG.maxReplyTokens,
         true,
         retriedRepeat ? { temperature: 1.05, frequency_penalty: 0.5 } : undefined,
         isSelfChat
@@ -1156,6 +1184,7 @@ if (isMain) {
   loadMemory();
   loadArchive();
   log(T('logs.start', { model: CONFIG.model }));
+  for (const line of configNotices()) log(line);
   prepareModel().catch(() => {});
   start().catch((e) => {
     log(T('logs.startupError', { error: e?.stack || e }));
