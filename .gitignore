@@ -1,0 +1,16 @@
+node_modules/
+auth/
+config.json
+owner-profile.txt
+*-profil.txt
+bot.log
+qr.png
+memory.json
+arsiv.json
+hafiza-ozet-*.txt
+hafiza-bekleyen-*.json
+slot-*.bin
+warmup.bin
+*.bak
+.DS_Store
+Thumbs.db

@@ -1,0 +1,7 @@
+Ad: Alex
+Şehir: Istanbul
+Meslek: Software developer
+İlgi alanlarım: Football, technology, movies
+Sevdiğim şeyler: Coffee, pizza, playing games
+Sevmediğim şeyler: Early mornings, traffic
+Kısa notlar: Write short facts about the account owner here. The assistant uses this file to answer questions about the owner. Do not put passwords or secrets in this file.

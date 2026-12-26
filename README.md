@@ -1,0 +1,227 @@
+# ai-wa-api — Local WhatsApp AI Assistant
+
+A local-first bridge between WhatsApp and a local LLM.
+It connects to your WhatsApp account with [Baileys](https://github.com/WhiskeySockets/Baileys) and sends messages to a local OpenAI-compatible server ([llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server`).
+No cloud AI API is needed. Messages, memory files and models stay on your computer.
+
+The bot reads every incoming WhatsApp message that starts with a dot (`.`), sends it to the local model, and replies by quoting the original message.
+The default prompts and tools are in Turkish; you can change the prompts and persona in `config.json`.
+
+## Features
+
+- **Chats on your own computer**: replies to messages that start with `.` in allowed chats; images are downloaded and sent to the vision model.
+- **Three modes**:
+  - **Self chat** ("Message yourself"): the owner talks to the assistant with full access to PC tools.
+  - **Two-person OP chat** (for example, your partner's chat): both the owner writing from their own phone and the OP contact can write. Each message is tagged `[Owner]` or `[Op]` so the model tells them apart. PC tools work only on the owner's own messages.
+  - **Normal contacts**: the assistant answers as your assistant and does not act as you.
+- **Tools**:
+  - `web_search`: weather (Open-Meteo), news and web results (Bing RSS, Google News RSS, Wikipedia). No API keys.
+  - `recall_memory`: searches the full chat archive for old details. Used in the OP chat.
+  - `pc_run` and `pc_screenshot` (Windows only, owner only): run PowerShell commands and take screenshots, sent as WhatsApp photos.
+- **Memory**: recent history per chat (`memory.json`), a full archive (`arsiv.json`), and a rolling summary for the OP chat (`hafiza-ozet-*.txt`).
+- **KV cache reuse**: the bot saves and restores the llama.cpp slot state, so the system prompt and history are not re-processed on every message.
+- **Anti-repeat**: the bot checks its own recent replies and asks the model to rewrite repeated answers.
+
+## Requirements
+
+- **Node.js 20 or newer**.
+- **llama.cpp `llama-server`** with an OpenAI-compatible `/v1/chat/completions` endpoint.
+  - Use a chat model that supports **tool calling** and, for images, a matching **mmproj** vision file.
+  - The example config uses `gemma-4-26B-A4B-it-uncensored-Q4_K_M.gguf` with `mmproj-gemma-4-26B-A4B-it-Q8_0.gguf`, alias `gemma4-26b`.
+  - Any model that supports tools works; update `model`, `serverUrl` and the start script.
+- **Windows 10/11** for `pc_run` and `pc_screenshot`. Other features work on Linux and macOS too.
+- A **WhatsApp account** for the bot. You can use your own number (then tests run in self chat), or a separate number.
+
+## Installation
+
+### 1. Get the code and install dependencies
+
+```bash
+git clone https://github.com/tr1ckyv2/ai-wa-api.git
+cd ai-wa-api
+npm install
+```
+
+### 2. Install and start llama-server
+
+1. Download or build llama.cpp with `llama-server`.
+2. Download a tool-capable GGUF model and its mmproj file (for vision) into a folder, for example `C:\LocalAI\models`. You can use `download-model.sh` to download a GGUF file in parallel parts:
+
+   ```bash
+   bash download-model.sh "<gguf-url>" "/c/LocalAI/models/model.gguf" 8
+   ```
+
+3. Start the server. Example command:
+
+   ```bash
+   llama-server -m C:\LocalAI\models\gemma-4-26B-A4B-it-uncensored-Q4_K_M.gguf ^
+     --mmproj C:\LocalAI\models\mmproj-gemma-4-26B-A4B-it-Q8_0.gguf ^
+     --alias gemma4-26b -t 6 -c 16384 -b 1024 -ub 512 -np 1 -fa on ^
+     -ctk q8_0 -ctv q8_0 --jinja --host 127.0.0.1 --port 8080 ^
+     --slot-save-path C:\LocalAI\llama.cpp\slot-cache
+   ```
+
+   - `-t` is the number of CPU threads. Set it to your CPU core count (for example `6` or `8`). With a GPU, add `-ngl 99` (or the layer count that fits your VRAM).
+   - `--jinja` enables the chat template with tool calling. Keep it.
+   - `--mmproj` is required for images. Remove it if your model has no vision support.
+   - `--slot-save-path` must point to the same folder as `slotDir` in `config.json`.
+   - `-np 1` means one parallel request slot. Keep it at 1.
+   - Check the server: open `http://127.0.0.1:8080/health` in a browser or run `curl http://127.0.0.1:8080/health`. It should respond.
+4. On Windows, you can edit the paths in `start-llama.cmd` and run it. `start-llama-hidden.vbs` starts it without a console window.
+
+### 3. Create your config
+
+Copy the example config and edit it:
+
+```bash
+copy config.example.json config.json
+```
+
+| Field | Meaning |
+| --- | --- |
+| `model` | Model alias passed to llama-server (`--alias`). |
+| `serverUrl` | Address of llama-server, default `http://127.0.0.1:8080`. |
+| `slotDir` | Folder for saved llama.cpp slot files. Must match `--slot-save-path`. |
+| `owner.name` | Your name. The first word is used as the message tag, for example `Alex` gives `[Alex]: ...`. |
+| `owner.profileFile` | Text file with facts about you, read into the system prompt. Copy `owner-profile.example.txt` to `owner-profile.txt` and edit it. |
+| `owner.about` | Extra info about you as text. Used if the profile file is empty or missing. |
+| `opContactName` | Display name and message tag for the OP contact, for example `Jordan` gives `[Jordan]: ...`. |
+| `contacts` | Phone IDs and relationship labels (for example `"905000000001": "partner"`). |
+| `allowedIds` | Phone IDs the bot answers. Put the OP contact's phone number here. |
+| `opIds` | Phone IDs that have OP (full) permissions. Put the OP contact's phone number here. |
+| `opChatIds` | Chat IDs for the two-person OP chat. Use both the phone number (PN) and the LID of that contact, because WhatsApp can send messages from either one. The old key name `semaChatIds` is still accepted. |
+| `systemPrompt` | System prompt for normal contacts. |
+| `opSystemPrompt` | System prompt for the two-person OP chat. It explains who writes `[Owner]` and who writes `[Op]`. |
+| `selfSystemPrompt` | System prompt for the self chat (you talking to your assistant). |
+| `opTurnNote` | Optional note added to every OP contact message. Leave `""` to use the built-in default. Use it to set a persona or style for that contact. |
+| `replyInGroups` | Set `true` to answer in groups (off by default). |
+| `replyToSelfChat` | Set `true` to answer your own `.` messages in the self chat. |
+| `maxHistoryMessages` | Recent messages kept for normal chats (default 8). |
+| `opMaxHistoryMessages` | Recent messages kept for the OP chat (default 20). |
+| `opTrimBatch` / `opSummaryBatch` | OP history is trimmed in batches and summarized after this many removed messages. |
+| `maxReplyTokens` | Maximum tokens for a normal reply (default 120). OP owner turns can use 400 tokens and up to 8 tool rounds. |
+
+When you change the owner name or `opContactName`, also update the tags in `opSystemPrompt` (`[OwnerName]` / `[OpName]`).
+The example config uses `Alex` and `Jordan`.
+
+### 4. Find WhatsApp chat IDs
+
+WhatsApp uses two IDs for a contact:
+
+- **Phone number (PN)**: country code and number, digits only, no `+`. Example: `905551112233`.
+- **LID**: a numeric ID that WhatsApp uses in newer chats. It is different from the phone number.
+
+To find them:
+
+1. Put the phone number in `allowedIds` and `contacts`.
+2. Start the bot (next step) and send `.test` from the contact's phone.
+3. Look at `bot.log`. You will see a line like:
+
+   ```text
+   Mesaj: Name (905551112233, 123456789012345) -> test
+   ```
+
+   The first value is the phone number, the second is the LID if present.
+4. For the OP chat, add both IDs to `opChatIds`. Add the phone number to `opIds` and `allowedIds`.
+
+Self chat needs no IDs. The bot detects it from your own account (`fromMe` messages in your own chat).
+
+### 5. Start the bot
+
+```bash
+node index.js
+```
+
+or `npm start`, or `start-bot.cmd` on Windows. On Windows, `start-bot-hidden.vbs` runs it in the background.
+
+On first start:
+
+1. A QR code is printed in the terminal and saved as `qr.png`.
+2. On your phone, open **WhatsApp → Linked devices → Link a device** and scan the QR code.
+3. The log shows `WhatsApp baglandi. Hesap: ...` when connected.
+4. The bot warms up the model at startup so the first reply is faster. This can take a while on CPU. Watch `bot.log` for `Model isindi`.
+
+### 6. Test
+
+- Open WhatsApp, go to **Message yourself** (self chat) and send `.merhaba`. The bot should reply and quote your message.
+- Send `.hava durumu` to test the web tool.
+- Send a photo with a caption starting with `.` to test the vision model.
+- From an allowed contact, send `.naber`.
+- In the OP chat, both the OP contact and you (from your own phone) can write. The bot answers the last writer: `[Owner]:` gets owner mode (with PC tools); `[Op]:` gets the OP contact persona without PC tools.
+
+## How it works
+
+```text
+WhatsApp message (starts with ".")
+        |
+        v
+index.js (Baileys) ── tag message ([Owner]/[Op] in OP chat)
+        |
+        v
+llama-server /v1/chat/completions  <── memory.json + arsiv.json + summary
+        |
+        v
+reply quoted to the original message (text and optional screenshot)
+```
+
+- Each chat has its own history in `memory.json`. Long chats are also saved to `arsiv.json`.
+- In the OP chat, old messages that leave the recent window are summarized into `hafiza-ozet-<id>.txt` and injected into the system prompt.
+- The bot saves the llama.cpp slot state per contact in `slotDir` and restores it before the next message. This keeps replies fast on CPU.
+- If a reply is too similar to a recent reply, the bot asks the model to rewrite it once.
+
+## Files created at runtime
+
+| File | Purpose |
+| --- | --- |
+| `auth/` | WhatsApp login session. Keep it private. |
+| `config.json` | Your settings. Not in git. |
+| `memory.json` | Recent message history per chat. |
+| `arsiv.json` | Full message archive. |
+| `hafiza-ozet-*.txt` | Rolling summary for the OP chat. |
+| `hafiza-bekleyen-*.json` | Messages waiting to be summarized. |
+| `bot.log` | Log file. |
+| `qr.png` | Temporary QR code for linking. |
+| `slot-cache` files (`slotDir`) | llama.cpp KV cache files. |
+
+All of these are ignored by `.gitignore`. Never commit `config.json`, `auth/` or memory files.
+
+## Windows helpers
+
+- `start-llama.cmd` / `start-llama-hidden.vbs`: start llama-server. Edit the paths at the top first.
+- `start-bot.cmd` / `start-bot-hidden.vbs`: start the bot.
+- `install-autostart.ps1`: adds shortcuts to the Windows Startup folder for llama-server and the bot:
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File install-autostart.ps1
+  ```
+
+- `download-model.sh`: downloads a GGUF file in parallel parts (works in Git Bash or any bash on Windows, Linux, macOS).
+
+## Customization
+
+- **Language**: the bot is set up for Turkish. To use another language, edit the prompts in `config.json` and the tool descriptions in `index.js` and `web.js`. The web search uses Turkish sources by default (`web.js`).
+- **Persona**: edit `systemPrompt`, `opSystemPrompt`, `selfSystemPrompt` and `opTurnNote`.
+- **Weather default location**: if a weather question has no city name, `web.js` uses Istanbul. Change `DEFAULT_PLACE` in `web.js`.
+- **Reply length**: change `maxReplyTokens`. The prompts also ask for short replies.
+- **Model**: change `model` in `config.json` and the `--alias` / `-m` values in the start script.
+- **Clear slot cache**: if you change the model or the system prompts and replies look wrong or the bot hangs at startup, stop the bot, delete the files in `slotDir` (`slot-*.bin`, `warmup.bin`) and start it again. The cache is rebuilt.
+
+## Troubleshooting
+
+- **The bot replies but the model is slow**: first replies after a prompt or history change are slower. Watch `bot.log` for `Model isindi` and `hafiza yuklendi`. On CPU, use a smaller model or more threads (`-t`).
+- **`LLM hatasi` in the log**: llama-server is not running, not ready, or `serverUrl`/`model` is wrong. Check `http://127.0.0.1:8080/health` and the llama-server console.
+- **QR code does not appear**: delete the `auth/` folder and start the bot again. Scan the new `qr.png`.
+- **`loggedOut` in the log**: the WhatsApp session was removed from the phone. Delete `auth/`, restart, and link the device again.
+- **PC tools say they only work on the owner's messages**: that is expected. `pc_run` and `pc_screenshot` work only in self chat or on the owner's own messages in the OP chat, and only on Windows.
+- **PC tool commands cannot start programs**: the bot runs PowerShell from your user home folder. Keep commands non-interactive (no prompts that wait for input).
+
+## Security notes
+
+- `pc_run` runs PowerShell commands with your Windows user rights. Treat the owner's WhatsApp account and the `opIds` / `opChatIds` lists as full access to your computer.
+- The `auth/` folder is a full WhatsApp login session. Do not share or commit it.
+- This bridge talks to your local model server, but it also fetches web search results from public services (Open-Meteo, Bing, Google News, Wikipedia).
+- WhatsApp automation with unofficial libraries can go against WhatsApp's terms. Use it responsibly and at your own risk.
+
+## License
+
+No license file is included. All rights belong to the repository owner unless a license is added.

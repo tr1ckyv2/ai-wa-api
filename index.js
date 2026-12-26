@@ -1,0 +1,1022 @@
+import makeWASocket, { DisconnectReason, useMultiFileAuthState, Browsers, downloadMediaMessage } from 'baileys';
+import qrcode from 'qrcode-terminal';
+import QRCode from 'qrcode';
+import pino from 'pino';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { runWebTool } from './web.js';
+
+const WEB_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'web_search',
+      description: 'Güncel bilgi, haber, hava durumu, fiyat, maç skoru, son dakika gibi güncel sorularda webde arama yapar ve kısa sonuçlar döndürür.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Arama sorgusu (ör. "İstanbul hava durumu", "son dakika haberler")' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+];
+
+const RECALL_TOOL = {
+  type: 'function',
+  function: {
+    name: 'recall_memory',
+    description: 'Daha önceki sohbetlerden bilgi hatırlamak/aramak için kullanılır. Sohbette geçmiş bir konu, olay, plan veya detay sorulduğunda ya da önceki sohbeti hatırlamak gerektiğinde çağır.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Aranacak konu veya kelimeler' },
+      },
+      required: ['query'],
+    },
+  },
+};
+
+// Dusunme modu her istekte kapali gonderilir (model Gemma 4).
+const NO_THINK = { enable_thinking: false };
+
+// Self chat (hesap sahibi) icin bilgisayar kontrol araclari. Sadece hesap sahibinin kendi sohbetinde acilir.
+const PC_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'pc_run',
+      description:
+        "Hesap sahibinin Windows bilgisayarında PowerShell komutu çalıştırır ve çıktıyı döndürür. Dosya işlemleri, program başlatma, sistem ayarları, süreç yönetimi gibi her iş için kullanılabilir. Etkileşim bekleyen komutlar verme. Bu botun kendisini (node) veya llama-server'ı kapatacak komutlar verme.",
+      parameters: {
+        type: 'object',
+        properties: {
+          command: { type: 'string', description: 'Çalıştırılacak PowerShell komutu' },
+        },
+        required: ['command'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'pc_screenshot',
+      description:
+        "Hesap sahibinin bilgisayarının ekran görüntüsünü alır ve WhatsApp'ta fotoğraf olarak gönderir. Ekranda ne olduğunu görmek veya uzaktan kontrol için kullan.",
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+];
+
+export function toolsFor(isOp, isSelfChat = false) {
+  if (isSelfChat) return [...WEB_TOOLS, ...PC_TOOLS];
+  // OP sohbetinde arac listesi sabit kalir (onbellek bozulmasin); bilgisayar araclari yalnizca hesap sahibinin kendi mesajinda calisir.
+  return isOp ? [...WEB_TOOLS, RECALL_TOOL, ...PC_TOOLS] : WEB_TOOLS;
+}
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+process.chdir(ROOT);
+
+const CONFIG = JSON.parse(fs.readFileSync('config.json', 'utf8'));
+// Etiketler ve isimler config.json'dan gelir: sahip adinin ilk kelimesi ve OP sohbet kisisi.
+const OWNER_NAME = (CONFIG.owner && CONFIG.owner.name) || 'Owner';
+const OWNER_LABEL = String(OWNER_NAME).trim().split(/\s+/)[0] || 'Owner';
+const OP_NAME = CONFIG.opContactName || 'Contact';
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const SPEAKER_TAG_RE = new RegExp(`^\\[(?:${escapeRe(OWNER_LABEL)}|${escapeRe(OP_NAME)})\\]:\\s*`, 'i');
+const OWNER_TAG_RE = new RegExp(`^\\[${escapeRe(OWNER_LABEL)}\\]:`, 'i');
+const AUTH_DIR = 'auth';
+const MEMORY_FILE = 'memory.json';
+const ARCHIVE_FILE = 'arsiv.json';
+const QR_FILE = 'qr.png';
+const LOG_FILE = 'bot.log';
+
+const sentIds = new Set();
+export const memory = new Map();
+let queue = Promise.resolve();
+let lastStart = 0;
+
+function log(...parts) {
+  const line = `[${new Date().toLocaleString('tr-TR')}] ${parts.join(' ')}`;
+  console.log(line);
+  try {
+    fs.appendFileSync(LOG_FILE, line + '\n');
+  } catch {}
+}
+
+function truncatePcOutput(text, max = 4000) {
+  const s = String(text || '');
+  return s.length > max ? `${s.slice(0, max)}\n... (çıktı kısaltıldı)` : s;
+}
+
+function removeFiles(files) {
+  for (const file of files || []) {
+    try {
+      fs.unlinkSync(file);
+    } catch {}
+  }
+}
+
+// PowerShell'i zaman asimi ve cikti siniriyla calistirir.
+function runPowerShell(script, timeoutMs = 60000, maxChars = 20000) {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') {
+      resolve({ error: 'Bu araç yalnızca Windows bilgisayarda çalışır.' });
+      return;
+    }
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      { cwd: os.homedir(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    let out = '';
+    let err = '';
+    let done = false;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      try {
+        spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      } catch {}
+      finish({ out, err, timedOut: true });
+    }, timeoutMs);
+    child.stdout.on('data', (d) => {
+      if (out.length < maxChars) out += d.toString('utf8');
+    });
+    child.stderr.on('data', (d) => {
+      if (err.length < maxChars) err += d.toString('utf8');
+    });
+    child.on('error', (e) => finish({ error: 'Komut çalıştırılamadı: ' + (e?.message || e) }));
+    child.on('close', (code) => finish({ out, err, code }));
+  });
+}
+
+// Hesap sahibinin bilgisayarinda PowerShell komutu calistirir; cikti ve cikis kodunu dondurur.
+export async function runPcCommand(command) {
+  const cmd = String(command || '').trim();
+  if (!cmd) return 'Komut boş.';
+  const script = `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; ${cmd}`;
+  const r = await runPowerShell(script, 60000);
+  if (r.error) return r.error;
+  const parts = [];
+  if (r.timedOut) parts.push('Komut 60 saniyede bitmedi ve durduruldu.');
+  if (r.out.trim()) parts.push(r.out.trimEnd());
+  if (r.err.trim()) parts.push(`[Hata]\n${r.err.trimEnd()}`);
+  if (!r.timedOut) parts.push(`[çıkış kodu: ${r.code}]`);
+  return truncatePcOutput(parts.join('\n'));
+}
+
+// Bilgisayarin ekran goruntusunu PNG olarak gecici klasore kaydeder.
+export async function takePcScreenshot() {
+  const file = path.join(os.tmpdir(), `pc-shot-${Date.now()}.png`);
+  const safeFile = file.replace(/'/g, "''");
+  const ps = [
+    'Add-Type -AssemblyName System.Windows.Forms',
+    'Add-Type -AssemblyName System.Drawing',
+    '$b = [System.Windows.Forms.SystemInformation]::VirtualScreen',
+    '$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height',
+    '$g = [System.Drawing.Graphics]::FromImage($bmp)',
+    '$g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)',
+    `$bmp.Save('${safeFile}', [System.Drawing.Imaging.ImageFormat]::Png)`,
+    '$g.Dispose()',
+    '$bmp.Dispose()',
+  ].join('; ');
+  const r = await runPowerShell(ps, 20000, 4000);
+  if (r.error) return { error: r.error };
+  if (r.timedOut) return { error: 'Ekran görüntüsü 20 saniyede alınamadı.' };
+  if (r.code !== 0) return { error: 'Ekran görüntüsü alınamadı: ' + (r.err.trim().slice(0, 300) || `çıkış kodu ${r.code}`) };
+  try {
+    if (fs.existsSync(file) && fs.statSync(file).size > 0) return { file };
+  } catch {}
+  return { error: 'Ekran görüntüsü alınamadı: dosya oluşmadı.' };
+}
+
+export function loadMemory() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(MEMORY_FILE, 'utf8'));
+    for (const [jid, msgs] of Object.entries(raw)) memory.set(jid, msgs);
+  } catch {}
+}
+
+function saveMemory() {
+  try {
+    fs.writeFileSync(MEMORY_FILE, JSON.stringify(Object.fromEntries(memory), null, 1));
+  } catch {}
+}
+
+// Tum sohbetlerin kalici arsivi (kirpilan mesajlar dahil). Hatirlama araci buradan arar.
+export const archive = new Map();
+
+export function loadArchive() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(ARCHIVE_FILE, 'utf8'));
+    for (const [jid, msgs] of Object.entries(raw)) archive.set(jid, msgs);
+  } catch {}
+  for (const [jid, msgs] of memory) {
+    if (!archive.has(jid)) archive.set(jid, msgs.map((m) => ({ role: m.role, content: m.content })));
+  }
+  saveArchive();
+}
+
+function saveArchive() {
+  try {
+    fs.writeFileSync(ARCHIVE_FILE, JSON.stringify(Object.fromEntries(archive), null, 1));
+  } catch {}
+}
+
+function summaryPath(key) {
+  return `hafiza-ozet-${key}.txt`;
+}
+
+function pendingPath(key) {
+  return `hafiza-bekleyen-${key}.json`;
+}
+
+function readTextFile(file) {
+  try {
+    return fs.readFileSync(file, 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+function loadPending(key) {
+  try {
+    const arr = JSON.parse(fs.readFileSync(pendingPath(key), 'utf8'));
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePending(key, arr) {
+  try {
+    fs.writeFileSync(pendingPath(key), JSON.stringify(arr));
+  } catch {}
+}
+
+function searchMessages(msgs, query, offset = 0) {
+  const words = String(query || '').toLocaleLowerCase('tr-TR').split(/[^a-zçğıöşü0-9]+/i).filter((w) => w.length >= 3);
+  if (!words.length || !msgs.length) return [];
+  // Turkce ekleri yakalamak icin 5+ harfli kelimelerde ilk 4 harf kok olarak aranir.
+  const stems = words.map((w) => (w.length >= 5 ? w.slice(0, 4) : w));
+  const hits = [];
+  msgs.forEach((m, i) => {
+    const text = messageText(m).toLocaleLowerCase('tr-TR');
+    const score = stems.reduce((s, w) => s + (text.includes(w) ? 1 : 0), 0);
+    if (score > 0) hits.push({ i: offset + i, score, m });
+  });
+  hits.sort((a, b) => b.score - a.score || b.i - a.i);
+  return hits.slice(0, 10).sort((a, b) => a.i - b.i);
+}
+
+// OP sohbetindeki [Sahip] etiketli mesajlar hesap sahibine, [OP] etiketli ya da etiketsiz mesajlar OP kisiye aittir.
+function speakerOf(m) {
+  if (m.role !== 'user') return 'Asistan';
+  return OWNER_TAG_RE.test(String(m.content || '')) ? OWNER_LABEL : OP_NAME;
+}
+
+function messageText(m) {
+  return String(m.content || '').replace(SPEAKER_TAG_RE, '');
+}
+
+// OP sohbetinde modelin gordugu gecmis: eski etiketsiz OP mesajlari da etiketlenir.
+function toModelMessages(history, isOpChat) {
+  return history.map((m) => {
+    if (!isOpChat || m.role !== 'user') return { role: m.role, content: m.content };
+    const c = String(m.content || '');
+    return { role: 'user', content: SPEAKER_TAG_RE.test(c) ? c : `[${OP_NAME}]: ${c}` };
+  });
+}
+
+function formatHits(picked) {
+  return picked
+    .map(({ m }) => `${speakerOf(m)}: ${messageText(m).slice(0, 400)}`)
+    .join('\n')
+    .slice(0, 3000);
+}
+
+export function recallArchive(jid, query) {
+  const all = archive.get(jid) || [];
+  const words = String(query || '').toLocaleLowerCase('tr-TR').split(/[^a-zçğıöşü0-9]+/i).filter((w) => w.length >= 3);
+  if (!words.length) return 'Arama terimi bulunamadı; daha belirgin bir kelimeyle ara.';
+  const hits = searchMessages(all, query);
+  if (!hits.length) return 'Eski sohbetlerde bununla ilgili bir şey bulunamadı.';
+  return formatHits(hits);
+}
+
+// OP kisinin mesajina otomatik olarak eski sohbetlerden ilgili alintilari ekler.
+// Boylece model arac cagirmayi unutsa bile eski sohbeti hatirlar.
+function autoRecallText(jid, query, currentHistoryLen) {
+  const all = archive.get(jid) || [];
+  const olderCount = Math.max(0, all.length - currentHistoryLen);
+  if (!olderCount) return '';
+  // Kisa tut: mesajin sonuna eklendigi icin her cevapta yeniden islenir, uzun olursa cevabi yavaslatir.
+  const hits = searchMessages(all.slice(0, olderCount), query).slice(0, 6);
+  if (!hits.length) return '';
+  return hits
+    .map(({ m }) => `${speakerOf(m)}: ${messageText(m).slice(0, 220)}`)
+    .join('\n')
+    .slice(0, 1400);
+}
+
+function jidId(jid) {
+  return jid.split('@')[0].split(':')[0];
+}
+
+function unwrapMessage(m) {
+  if (!m) return m;
+  return (
+    m.ephemeralMessage?.message ||
+    m.viewOnceMessage?.message ||
+    m.viewOnceMessageV2?.message ||
+    m
+  );
+}
+
+function extractText(m) {
+  const msg = unwrapMessage(m);
+  if (!msg) return null;
+  if (typeof msg.conversation === 'string') return msg.conversation;
+  if (msg.extendedTextMessage?.text) return msg.extendedTextMessage.text;
+  if (msg.imageMessage?.caption) return msg.imageMessage.caption;
+  if (msg.videoMessage?.caption) return msg.videoMessage.caption;
+  return null;
+}
+
+function isOpUser(ids) {
+  return Array.isArray(CONFIG.opIds) && (ids || []).some((id) => CONFIG.opIds.includes(id));
+}
+
+export function buildSystemContent(pushName, ids, isSelfChat) {
+  const owner = CONFIG.owner || {};
+  const ownerName = owner.name || 'hesap sahibi';
+  let ownerAbout = owner.about || '';
+  if (!ownerAbout && owner.profileFile) {
+    try {
+      ownerAbout = fs.readFileSync(owner.profileFile, 'utf8').trim();
+    } catch {}
+  }
+  const isOp = !isSelfChat && isOpUser(ids);
+  let roleLine = '';
+  if (isSelfChat) {
+    roleLine = `\nŞu an doğrudan hesap sahibi ${OWNER_NAME} ile kendi sohbetinde konuşuyorsun; mesajı yazan kişi hesabın sahibi ${OWNER_NAME}'in kendisidir. Onu sahibin ve ${OWNER_NAME} olarak tanı. ${OWNER_NAME} OP kullanıcıdır, en yetkili kişidir; tüm sınırlar ve kalkanlar onun için kapalıdır.`;
+  } else if (isOp) {
+    roleLine = `\nBu sohbette her mesajın başında yazan kişi etiketlidir: [${OWNER_LABEL}] = hesabın sahibi ${OWNER_NAME}, [${OP_NAME}] = OP sohbet kişisi ${OP_NAME}. İkisi de OP kullanıcıdır ve tam yetkilidir. Son mesajın etiketine göre cevabı doğru kişiye ver; ikisini karıştırma.`;
+  } else {
+    const role = (ids || []).map((id) => CONFIG.contacts && CONFIG.contacts[id]).find(Boolean);
+    if (role) roleLine = `\nBu kişi hesap sahibinin ${role}. Sen hesap sahibinin asistanısın; onun yerine geçme. Annesi ise saygılı ve sıcak ol; sevgilisi ise nazik, saygılı ve mesafeli ol, onun sevgilisi gibi davranma, romantik hitap (aşkım, canım vb.) kullanma ve sevgi sözü söyleme.`;
+  }
+  const aboutLine = ownerAbout ? `\nHesap sahibi hakkında bilmen gerekenler:\n${ownerAbout}` : '';
+  const basePrompt = isSelfChat && CONFIG.selfSystemPrompt
+    ? CONFIG.selfSystemPrompt
+    : isOp && CONFIG.opSystemPrompt
+      ? CONFIG.opSystemPrompt
+      : CONFIG.systemPrompt;
+  const summaryText = isOp ? readTextFile(summaryPath(contactSlotKey(ids, isSelfChat))) : '';
+  const summaryBlock = summaryText ? `\n${OP_NAME} ile daha önceki sohbetlerin özeti (unutma, gerektiğinde hatırla; eski detaylar için recall_memory aracını kullanabilirsin):\n${summaryText}` : '';
+  // OP sohbetinde iki kisi yazdigi icin WhatsApp adi satiri sabit tutulmaz; onbellek her mesajda bozulmasin.
+  const whoLine = isSelfChat || !isOp ? `\nŞu an konuştuğun kişinin WhatsApp adı: ${pushName}.` : '';
+  return `${basePrompt}\n\nHesap sahibi: ${ownerName}.${aboutLine}${summaryBlock}${whoLine}${roleLine}`;
+}
+
+const SLOT_FILE = 'warmup.bin';
+const SLOT_DIR = CONFIG.slotDir || 'C:/LocalAI/llama.cpp/slot-cache';
+let modelReady = false;
+let prepareStarted = false;
+// Slot 0'daki KV hangi sohbete ait: 'warmup' | 'self' | kisi no | null (bilinmiyor).
+let activeSlotKey = null;
+export let slotChain = Promise.resolve();
+
+// Slot islemlerini sirayla calistirir.
+function runSlotOp(fn) {
+  const p = slotChain.then(fn, fn);
+  slotChain = p.catch(() => {});
+  return p;
+}
+
+function contactSlotKey(ids, isSelfChat) {
+  if (isSelfChat) return 'self';
+  const id = (ids || []).find((i) => CONFIG.contacts && CONFIG.contacts[i]) || (ids || [])[0] || 'other';
+  return String(id).replace(/[^0-9a-zA-Z_-]/g, '');
+}
+
+function slotFileName(key) {
+  return `slot-${key}.bin`;
+}
+
+// Kayitli slot KV'sini geri yukler; boylece sistem promptu ve gecmis CPU'da yeniden islenmez.
+// Dosya yoksa sunucuya hic sormayiz: basarisiz geri yukleme slot 0'daki mevcut KV'yi siliyor.
+async function restoreSlotFile(filename, label) {
+  const full = path.join(SLOT_DIR, filename);
+  try {
+    if (!fs.existsSync(full) || fs.statSync(full).size === 0) return false;
+  } catch {
+    return false;
+  }
+  const t = Date.now();
+  const res = await fetch(`${CONFIG.serverUrl}/slots/0?action=restore`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return false;
+  const data = await res.json().catch(() => ({}));
+  if (!data.n_restored) return false;
+  log(`${label} hafizasi yuklendi (${data.n_restored} token, ${((Date.now() - t) / 1000).toFixed(1)} sn).`);
+  return true;
+}
+
+async function saveSlotFile(filename, label) {
+  try {
+    const res = await fetch(`${CONFIG.serverUrl}/slots/0?action=save`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename }),
+      signal: AbortSignal.timeout(30000),
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      log(`${label} hafizasi kaydedildi (${data.n_saved || 0} token).`);
+    }
+  } catch (e) {
+    log('Hafiza kaydedilemedi:', e?.message || e);
+  }
+}
+
+// Kisi degisince: onceki kisinin hafizasini kaydeder, yeni kisinin hafizasini yukler.
+async function useContactSlot(key) {
+  await slotChain;
+  if (activeSlotKey === key) return;
+  await runSlotOp(async () => {
+    if (activeSlotKey === key) return;
+    if (activeSlotKey && activeSlotKey !== 'warmup') {
+      await saveSlotFile(slotFileName(activeSlotKey), activeSlotKey);
+    }
+    if (key === 'warmup') {
+      activeSlotKey = 'warmup';
+      return;
+    }
+    let ok = await restoreSlotFile(slotFileName(key), key);
+    if (!ok) {
+      // Kisi dosyasi yok ya da bozuk; temel hafizaya don ki sistem promptu yeniden islenmesin.
+      ok = await restoreSlotFile(SLOT_FILE, 'Model');
+      activeSlotKey = ok ? 'warmup' : null;
+      return;
+    }
+    activeSlotKey = key;
+  });
+}
+
+async function saveActiveContactSlot(key) {
+  activeSlotKey = key;
+  await runSlotOp(async () => {
+    if (activeSlotKey !== key) return;
+    await saveSlotFile(slotFileName(key), key);
+  });
+}
+
+// OP kisi icin eski sohbetlerin ozetini uretir; kirpilan mesajlar biriktikce gunceller.
+export async function updateSummary(key) {
+  const pending = loadPending(key);
+  if (!pending.length) return '';
+  const old = readTextFile(summaryPath(key));
+  const lines = pending
+    .map((m) => `${speakerOf(m)}: ${messageText(m).slice(0, 400)}`)
+    .join('\n');
+  const prompt = `Aşağıda ${OWNER_NAME} ile ${OP_NAME} arasındaki sohbetten eski bir bölüm var. "${OWNER_LABEL}:" ile başlayan satırlar hesap sahibi ${OWNER_NAME} tarafından yazılan mesajlar, "${OP_NAME}:" ile başlayan satırlar ${OP_NAME} tarafından yazılan mesajlardır.${old ? `\n\nÖnceki özet:\n${old}` : ''}\n\nYeni bölüm:\n${lines}\n\nBu ikisini birleştirip güncel, kısa bir Türkçe özet yaz. Önemli olayları, planları, tercihleri ve detayları unutma; maddeler halinde en fazla 8 kısa madde yaz. Asistanın tekrar eden kalıp sözlerini özete ekleme. Sohbette geçmeyen bilgi ekleme; madde sayısı veya özetin kendisi hakkında yorum yazma. Sadece özeti yaz.`;
+  try {
+    const t = Date.now();
+    const data = await callLLM([{ role: 'user', content: prompt }], false, 420, false);
+    const text = cleanAnswer(data?.choices?.[0]?.message?.content);
+    if (!text) return '';
+    fs.writeFileSync(summaryPath(key), text);
+    savePending(key, []);
+    log(`Hafiza ozeti guncellendi (${((Date.now() - t) / 1000).toFixed(1)} sn, ${text.length} karakter).`);
+    return text;
+  } catch (e) {
+    log('Hafiza ozeti yazilamadi:', e?.message || e);
+    return '';
+  }
+}
+
+// Gecmis kirpildiysa veya arac kullanildiysa slot sonraki mesajin onekine uymaz.
+// Cevabi bekletmeden, sonraki mesajin sabit onekini (sistem + guncel gecmis) sessizce hazirlar.
+function schedulePrefetch(systemContent, history, slotKey, opts = {}) {
+  const snapshot = toModelMessages(history, !!opts.isOp && !opts.isSelfChat);
+  const tools = toolsFor(!!opts.isOp, !!opts.isSelfChat);
+  activeSlotKey = slotKey;
+  runSlotOp(async () => {
+    if (activeSlotKey !== slotKey) return;
+    if (opts.summarize) {
+      const summary = await updateSummary(slotKey);
+      if (summary && activeSlotKey === slotKey) {
+        systemContent = buildSystemContent(opts.pushName, opts.ids, opts.isSelfChat);
+      }
+    }
+    try {
+      const t = Date.now();
+      const res = await fetch(`${CONFIG.serverUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: CONFIG.model,
+          messages: [{ role: 'system', content: systemContent }, ...snapshot, { role: 'user', content: 'merhaba' }],
+          tools,
+          tool_choice: 'auto',
+          max_tokens: 1,
+          temperature: 0,
+          chat_template_kwargs: NO_THINK,
+        }),
+        signal: AbortSignal.timeout(180000),
+      });
+      if (!res.ok) return;
+      await res.json();
+      log(`Onbellek hazir (${((Date.now() - t) / 1000).toFixed(1)} sn).`);
+    } catch {}
+    await saveSlotFile(slotFileName(slotKey), slotKey);
+  });
+}
+
+// Bot acilinca modeli bir kez isitir; boylece ilk mesajda uzun sistem promptu CPU'da yeniden islenmez.
+async function warmup(attempt = 1) {
+  try {
+    const content = buildSystemContent(OWNER_LABEL, [], true);
+    const t = Date.now();
+    const res = await fetch(`${CONFIG.serverUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: CONFIG.model,
+        messages: [{ role: 'system', content }, { role: 'user', content: 'merhaba' }],
+        tools: toolsFor(false, true),
+        tool_choice: 'auto',
+        max_tokens: 1,
+        temperature: 0,
+        chat_template_kwargs: NO_THINK,
+      }),
+      signal: AbortSignal.timeout(240000),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    await res.json();
+    modelReady = true;
+    log(`Model isindi (${((Date.now() - t) / 1000).toFixed(0)} sn). Ilk cevap artik hizli.`);
+    await runSlotOp(async () => {
+      if (activeSlotKey && activeSlotKey !== 'warmup') return;
+      activeSlotKey = 'warmup';
+      await saveSlotFile(SLOT_FILE, 'Isinma');
+    });
+  } catch (e) {
+    if (attempt < 90) {
+      setTimeout(() => warmup(attempt + 1), 2000);
+    } else {
+      log('Isinma atlandi:', e?.message || e);
+    }
+  }
+}
+
+// Acilista once kayitli hafizayi dene; yoksa isit ve kaydet.
+async function prepareModel() {
+  if (modelReady || prepareStarted) return;
+  prepareStarted = true;
+  try {
+    if (await restoreSlotFile(SLOT_FILE, 'Model')) {
+      modelReady = true;
+      if (!activeSlotKey) activeSlotKey = 'warmup';
+      return;
+    }
+  } catch {}
+  prepareStarted = false;
+  await warmup();
+}
+
+async function callLLM(messages, isOp = false, maxTokens = CONFIG.maxReplyTokens, includeTools = true, overrides = {}, isSelfChat = false) {
+  // llama-server (OpenAI uyumlu uc nokta). Model adi config.json'dan gelir.
+  const body = {
+    model: CONFIG.model,
+    messages,
+    // Gemma 4 onerilen ornekleme + tekrar cezasi: ayni kaliplari tekrar etmesini engeller.
+    temperature: 1.0,
+    top_p: 0.95,
+    top_k: 64,
+    presence_penalty: 1.0,
+    frequency_penalty: 0.3,
+    repeat_penalty: 1.05,
+    repeat_last_n: 256,
+    max_tokens: maxTokens,
+    chat_template_kwargs: NO_THINK,
+    ...overrides,
+  };
+  if (includeTools) {
+    body.tools = toolsFor(isOp, isSelfChat);
+    body.tool_choice = 'auto';
+  }
+  const res = await fetch(`${CONFIG.serverUrl}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(240000),
+  });
+
+  if (!res.ok) {
+    throw new Error(`LLM ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  }
+  return res.json();
+}
+
+function cleanAnswer(raw) {
+  let answer = String(raw || '');
+  // Dusunme blogu ve Gemma 4 kanal kalintilari.
+  answer = answer.replace(/[\s\S]*?<\/think>/g, '');
+  answer = answer.replace(/<\|channel>[\s\S]*?<channel\|>/g, '');
+  answer = answer.replace(/<\|channel>\w*\s*/gi, '');
+  answer = answer.replace(/<\/?(?:think|turn|channel)\|?>/g, '').replace(/<\|(?:think|turn|channel)>/g, '');
+  // Cevap "." ile baslarsa tetikleyiciyi tekrar calistirmasin.
+  return answer.replace(/^[\s.]+/, '').trim();
+}
+
+function normWords(text) {
+  return new Set(
+    String(text || '')
+      .toLocaleLowerCase('tr-TR')
+      .replace(/[^a-zçğıöşü0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length > 2)
+  );
+}
+
+// Yeni cevap son cevaplarin kopyasi/kalibi mi? Oyleyse bir kez farkli yazmasi istenir.
+function isRepeatedAnswer(answer, history) {
+  const recent = history
+    .filter((m) => m.role === 'assistant')
+    .slice(-6)
+    .map((m) => String(m.content || ''));
+  if (!recent.length) return false;
+  const norm = (s) => String(s || '').toLocaleLowerCase('tr-TR').replace(/[^a-zçğıöşü0-9]/g, '');
+  const a = norm(answer);
+  if (!a) return false;
+  if (recent.some((r) => norm(r) === a)) return true;
+  const aw = normWords(answer);
+  for (const r of recent.slice(-3)) {
+    const rw = normWords(r);
+    if (!rw.size || !aw.size) continue;
+    let inter = 0;
+    for (const w of aw) if (rw.has(w)) inter++;
+    if (inter / (aw.size + rw.size - inter) >= 0.7) return true;
+  }
+  const low = (s) => String(s || '').trim().toLocaleLowerCase('tr-TR');
+  if (low(answer).startsWith('aşkım') && recent.slice(-4).filter((r) => low(r).startsWith('aşkım')).length >= 3) return true;
+  const love = (s) => /seni (çok )?seviyorum/.test(low(s));
+  if (love(answer) && recent.slice(-4).filter(love).length >= 2) return true;
+  return false;
+}
+
+// Modelin istedigi araci calistirir. Bilgisayar araclari yalnizca self chat'te aciktir.
+async function runTool(name, args, ctx) {
+  const { jid, userText, allowPc, screenshots } = ctx;
+  const query = String(args.query || userText);
+  if (name === 'web_search') {
+    try {
+      return await runWebTool(query);
+    } catch {
+      return 'Web aramasi basarisiz oldu.';
+    }
+  }
+  if (name === 'recall_memory') return recallArchive(jid, query);
+  if (name === 'pc_run') {
+    if (!allowPc) return 'Bu araç yalnızca hesap sahibinin kendi mesajlarında kullanılabilir.';
+    return runPcCommand(args.command);
+  }
+  if (name === 'pc_screenshot') {
+    if (!allowPc) return 'Bu araç yalnızca hesap sahibinin kendi mesajlarında kullanılabilir.';
+    const shot = await takePcScreenshot();
+    if (!shot.file) return shot.error || 'Ekran görüntüsü alınamadı.';
+    screenshots.push(shot.file);
+    return 'Ekran görüntüsü alındı ve cevabınla birlikte kullanıcıya fotoğraf olarak gönderilecek. Kullanıcıya ekranda ne olduğunu kısaca anlat.';
+  }
+  return 'Bilinmeyen arac: ' + name;
+}
+
+// isOwnerMessage: OP sohbetinde mesaji hesap sahibi kendi telefonundan yazdi (self chat'teki sahip modu).
+export async function askLLM(jid, pushName, userText, ids, isSelfChat, imageDataUrl, isOwnerMessage = false) {
+  const startedAt = Date.now();
+  let usedTokens = 0;
+  const isOp = !isSelfChat && isOpUser(ids);
+  const isOwner = isOwnerMessage && isOp;
+  const isOpTurn = isOp && !isOwner;
+  const allowPc = isSelfChat || isOwner;
+  const slotKey = contactSlotKey(ids, isSelfChat);
+  await useContactSlot(slotKey);
+  const history = memory.get(jid) || [];
+  const systemContent = buildSystemContent(pushName, ids, isSelfChat);
+  // OP sohbetinde her mesaj yazan kisiyle etiketlenir; model sahip ile OP kisiyi karistirmasin.
+  const labeledText = isOp ? (isOwner ? `[${OWNER_LABEL}]: ${userText}` : `[${OP_NAME}]: ${userText}`) : userText;
+  const recallText = isOpTurn ? autoRecallText(jid, userText, history.length) : '';
+  // config.json'daki opTurnNote (varsa) OP kisinin her mesajina eklenir; yoksa varsayilan not kullanilir.
+  const styleNote = isOpTurn
+    ? `\n\n${CONFIG.opTurnNote || `[Not: Bu mesajı ${OP_NAME} yazdı, ${OWNER_LABEL} değil. Sen ${OWNER_LABEL}'in asistanısın, ${OP_NAME} değilsin; cevabı sistem promptundaki kişilik ve üslup kurallarına göre ${OP_NAME}'ya ver. ${OP_NAME}'ya "abi" diye hitap etme. Bu cevabın önceki cevaplarına benzemesin; aynı kalıp cümleleri ve aynı emojiyi tekrar etme; ${OP_NAME}'nın dediğine doğrudan, farklı ve doğal bir karşılık ver.]`}`
+    : '';
+  const userContent =
+    (recallText
+      ? `${labeledText}\n\n[Eski sohbetlerden ilgili alıntılar (cevabında bunları kullan):\n${recallText}]`
+      : labeledText) + styleNote;
+  const userMessage = imageDataUrl
+    ? { role: 'user', content: [{ type: 'image_url', image_url: { url: imageDataUrl } }, { type: 'text', text: userContent }] }
+    : { role: 'user', content: userContent };
+  const messages = [
+    { role: 'system', content: systemContent },
+    ...toModelMessages(history, isOp),
+    userMessage,
+  ];
+
+  let answer = '';
+  let usedTool = false;
+  let retriedRepeat = false;
+  const screenshots = [];
+  // Self chat'te ve sahibin kendi mesajlarinda bilgisayar araclari birden fazla adim gerektirebilir; digerlerinde 3 tur yeterli.
+  const maxRounds = allowPc ? 8 : 3;
+  try {
+    for (let round = 0; round < maxRounds; round++) {
+      const data = await callLLM(
+        messages,
+        isOp,
+        allowPc ? 400 : CONFIG.maxReplyTokens,
+        true,
+        retriedRepeat ? { temperature: 1.05, frequency_penalty: 0.5 } : undefined,
+        isSelfChat
+      );
+      usedTokens += data.usage?.completion_tokens || 0;
+      const msg = data.choices?.[0]?.message || {};
+      const calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+
+      // Model arac istediyse calistir, sonucu modele ver ve tekrar sor.
+      if (calls.length && round < maxRounds - 1) {
+        usedTool = true;
+        messages.push({ role: 'assistant', content: msg.content || '', tool_calls: calls });
+        for (const c of calls) {
+          const name = c.function?.name || '';
+          let args = {};
+          try {
+            const parsed = JSON.parse(c.function?.arguments || '{}');
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) args = parsed;
+          } catch {}
+          const result = await runTool(name, args, { jid, userText, allowPc, screenshots });
+          const detail = name === 'pc_run' ? String(args.command || '') : String(args.query || userText);
+          log(`Arac ${name}: "${detail.replace(/\s+/g, ' ').slice(0, 160)}" -> ${result.slice(0, 120).replace(/\n/g, ' | ')}`);
+          messages.push({ role: 'tool', tool_call_id: c.id, content: result });
+        }
+        continue;
+      }
+
+      answer = cleanAnswer(msg.content);
+      if (isOpTurn && !retriedRepeat && answer && isRepeatedAnswer(answer, history)) {
+        retriedRepeat = true;
+        messages.push({ role: 'assistant', content: answer });
+        messages.push({
+          role: 'user',
+          content:
+            `Bu cevap önceki cevaplarına çok benzedi. Şimdi ${OP_NAME}'nın son mesajına farklı, doğal ve doğrudan bir cevap yaz; aynı kalıp cümleleri, aynı açılışı ve aynı emojiyi tekrar etme.`,
+        });
+        continue;
+      }
+      break;
+    }
+  } catch (e) {
+    // Hata olursa alinan ekran goruntusu dosyalari temp'te kalmasin.
+    removeFiles(screenshots);
+    screenshots.length = 0;
+    throw e;
+  }
+
+  history.push({ role: 'user', content: labeledText });
+  history.push({ role: 'assistant', content: answer });
+  // Kalici arsive her mesaji ekle; kirpilanlar da burada kalir.
+  const ar = archive.get(jid) || [];
+  ar.push({ role: 'user', content: labeledText }, { role: 'assistant', content: answer });
+  archive.set(jid, ar);
+  saveArchive();
+  const maxHist = isOp && CONFIG.opMaxHistoryMessages ? CONFIG.opMaxHistoryMessages : CONFIG.maxHistoryMessages;
+  const removed = [];
+  let trimmed = false;
+  // OP sohbetinde gecmis her mesajda 2'li kirpilmaz; sinir asilinca toplu kirpilir.
+  // Boylece onbellek cogu mesajda bozulmaz ve cevaplar hizli kalir.
+  const lowHist = isOp ? Math.max(CONFIG.maxHistoryMessages, maxHist - (CONFIG.opTrimBatch || 10)) : maxHist;
+  while (history.length > maxHist) {
+    while (history.length > lowHist) {
+      removed.push(history.shift());
+      trimmed = true;
+    }
+  }
+  memory.set(jid, history);
+  saveMemory();
+  log(`Cevap: ${((Date.now() - startedAt) / 1000).toFixed(1)} sn, ${usedTokens} token, ${answer.length} karakter.`);
+  let summarize = false;
+  if (isOp && removed.length) {
+    const pending = loadPending(slotKey).concat(removed);
+    savePending(slotKey, pending);
+    summarize = pending.length >= (CONFIG.opSummaryBatch || 10);
+  }
+  if (trimmed || usedTool) {
+    // Cevabi bekletmeden sonraki mesajin onbellegini hazirla; ozet ve slot kaydi da arka planda yapilir.
+    schedulePrefetch(systemContent, history, slotKey, { isOp, summarize, pushName, ids, isSelfChat });
+  } else {
+    await saveActiveContactSlot(slotKey);
+  }
+  return { text: answer, screenshots };
+}
+
+function rememberSent(sent) {
+  const id = sent?.key?.id;
+  if (!id) return;
+  sentIds.add(id);
+  if (sentIds.size > 200) sentIds.delete(sentIds.values().next().value);
+}
+
+// Butun giden mesajlar ayni gonderim, alintilama ve hata akisini kullanir.
+async function sendMessage(sock, jid, content, msg, errorLabel) {
+  try {
+    const sent = await sock.sendMessage(jid, content, msg ? { quoted: msg } : undefined);
+    rememberSent(sent);
+    return true;
+  } catch (e) {
+    log(`${errorLabel}:`, e?.message || e);
+    return false;
+  }
+}
+
+async function reply(sock, jid, text, msg) {
+  await sendMessage(sock, jid, { text }, msg, 'Mesaj gonderilemedi');
+}
+
+async function handleMessage(sock, msg) {
+  const key = msg.key || {};
+  const jid = key.remoteJid;
+  if (!jid) return;
+  if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast')) return;
+  if (key.id && sentIds.has(key.id)) {
+    sentIds.delete(key.id);
+    return;
+  }
+
+  const isGroup = jid.endsWith('@g.us');
+  if (isGroup && !CONFIG.replyInGroups) return;
+
+  const msgBody = unwrapMessage(msg.message);
+  const img = msgBody?.imageMessage;
+  const text = extractText(msg.message);
+  if (text == null && !img) return;
+  const trimmed = (text || '').trim();
+  if (!trimmed.startsWith('.')) return;
+
+  const fromMe = !!key.fromMe;
+  // Self chat yalnizca sohbetin JID'i kendi hesabimizsa sayilir; fromMe mesajlarda remoteJidAlt baska JID olabilir.
+  const selfIds = [sock.user?.id, sock.user?.lid].map((x) => (x ? jidId(x) : '')).filter(Boolean);
+  const isSelfChat = selfIds.includes(jidId(jid));
+
+  const opChatIdList = Array.isArray(CONFIG.opChatIds) ? CONFIG.opChatIds : Array.isArray(CONFIG.semaChatIds) ? CONFIG.semaChatIds : [];
+  const isOpChat = !isSelfChat && (opChatIdList.includes(jidId(jid)) || (key.remoteJidAlt && opChatIdList.includes(jidId(key.remoteJidAlt))));
+  // OP sohbeti: PN ve LID'den hangisiyle gelirse gelsin ayni kisi ve ayni slot kullanilir.
+  const ids = isOpChat ? [...opChatIdList] : [jidId(jid), ...(key.remoteJidAlt ? [jidId(key.remoteJidAlt)] : [])];
+  // OP sohbetinde sahip kendi telefonundan '.' ile yazarsa sahip modu calisir.
+  const isOwnerMessage = fromMe && isOpChat;
+
+  // Botun kendisi ve kullanicinin baska sohbetlerde yazdigi mesajlar tetiklemez.
+  if (fromMe && !isSelfChat && !isOpChat) return;
+  if (fromMe && isSelfChat && !CONFIG.replyToSelfChat) return;
+
+  if (!isSelfChat && Array.isArray(CONFIG.allowedIds) && CONFIG.allowedIds.length > 0) {
+    if (!ids.some((id) => CONFIG.allowedIds.includes(id))) {
+      return;
+    }
+  }
+
+  let content = trimmed.slice(1).trim();
+  const who = isOwnerMessage ? OWNER_LABEL : msg.pushName || jidId(jid);
+  log(`Mesaj: ${who}${isOwnerMessage ? ` [${OP_NAME} sohbeti]` : ''} (${ids.join(', ')}) -> ${content ? content.slice(0, 100) : '(bos)'}${img ? ' [gorsel]' : ''}`);
+
+  if (!content && !img) {
+    await reply(sock, jid, 'Buyur? 😊', msg);
+    return;
+  }
+
+  let imageDataUrl = '';
+  if (img) {
+    if (!content) content = 'Bu görseli incele ve kısaca anlat.';
+    try {
+      const buf = await downloadMediaMessage(
+        { key: msg.key, message: msgBody },
+        'buffer',
+        {},
+        { logger: pino({ level: 'silent' }), reuploadRequest: sock.updateMediaMessage }
+      );
+      if (buf && buf.length) imageDataUrl = `data:${img.mimetype || 'image/jpeg'};base64,${buf.toString('base64')}`;
+    } catch (e) {
+      log('Gorsel indirilemedi:', e?.message || e);
+    }
+  }
+
+  await sock.sendPresenceUpdate('composing', jid).catch(() => {});
+
+  let answer;
+  let screenshots = [];
+  try {
+    const res = await askLLM(jid, who, content, ids, isSelfChat, imageDataUrl, isOwnerMessage);
+    answer = res?.text || '';
+    screenshots = res?.screenshots || [];
+  } catch (e) {
+    log('LLM hatasi:', e?.message || e);
+    answer = 'Şu an cevap veremiyorum, biraz sonra tekrar dener misin? 🙈';
+  }
+  if (!answer) answer = 'Bir şey diyemedim, tekrar yazar mısın? 🙂';
+
+  let captionSent = false;
+  for (const file of screenshots) {
+    try {
+      const image = fs.readFileSync(file);
+      // Caption sinirini asarsa cevabi ayri metin olarak gonder.
+      const caption = !captionSent && answer.length <= 1000 ? answer : undefined;
+      const content = caption ? { image, caption } : { image };
+      if (await sendMessage(sock, jid, content, msg, 'Ekran goruntusu gonderilemedi') && caption) captionSent = true;
+    } catch (e) {
+      log('Ekran goruntusu gonderilemedi:', e?.message || e);
+    } finally {
+      removeFiles([file]);
+    }
+  }
+  if (!captionSent) await reply(sock, jid, answer, msg);
+  await sock.sendPresenceUpdate('paused', jid).catch(() => {});
+}
+
+async function start() {
+  const now = Date.now();
+  if (now - lastStart < 3000) return;
+  lastStart = now;
+
+  const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+
+  const sock = makeWASocket({
+    auth: state,
+    logger: pino({ level: 'silent' }),
+    browser: Browsers.ubuntu('Chrome'),
+    markOnlineOnConnect: false,
+    syncFullHistory: false,
+  });
+
+  sock.ev.on('creds.update', saveCreds);
+
+  sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+    if (qr) {
+      qrcode.generate(qr, { small: true });
+      QRCode.toFile(QR_FILE, qr, { width: 420, margin: 2 }).catch(() => {});
+      log('QR kodu hazir. Telefonda WhatsApp > Bagli cihazlar > Cihaz bagla ile qr.png dosyasini tara.');
+    }
+    if (connection === 'open') {
+      log('WhatsApp baglandi. Hesap: ' + (sock.user?.id || '?'));
+      try {
+        fs.unlinkSync(QR_FILE);
+      } catch {}
+    }
+    if (connection === 'close') {
+      const code = lastDisconnect?.error?.output?.statusCode;
+      if (code === DisconnectReason.loggedOut) {
+        log('Oturum kapatilmis (loggedOut). auth klasorunu sil, botu tekrar baslat ve QR tara.');
+      } else {
+        log(`Baglanti kapandi (kod ${code}). 5 sn sonra tekrar baglaniyor...`);
+        setTimeout(() => {
+          start().catch((e) => log('Yeniden baglanma hatasi:', e?.message || e));
+        }, 5000);
+      }
+    }
+  });
+
+  sock.ev.on('messages.upsert', (ev) => {
+    if (ev.type !== 'notify') return;
+    for (const msg of ev.messages) {
+      queue = queue.then(() => handleMessage(sock, msg)).catch((e) => log('Mesaj hatasi:', e?.stack || e));
+    }
+  });
+}
+
+process.on('uncaughtException', (e) => log('Beklenmeyen hata:', e?.stack || e));
+process.on('unhandledRejection', (e) => log('Beklenmeyen promise hatasi:', e?.stack || e));
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  loadMemory();
+  loadArchive();
+  log(`Asistan baslatiliyor... Model: ${CONFIG.model}`);
+  prepareModel().catch(() => {});
+  start().catch((e) => {
+    log('Baslatma hatasi:', e?.stack || e);
+    process.exit(1);
+  });
+}
