@@ -73,10 +73,12 @@ npm install
 
 ### 3. Ayar dosyanı oluştur
 
-Örnek ayarı kopyala ve düzenle:
+İki örnek ayar var: Türkçe promptlar için `config.example.json`, İngilizce promptlar için `config.example.en.json`. Birini seç, `config.json` olarak kopyala ve düzenle:
 
 ```bash
 copy config.example.json config.json
+# İngilizce promptlar için:
+copy config.example.en.json config.json
 ```
 
 | Alan | Anlamı |
@@ -201,7 +203,7 @@ Bunların hepsi `.gitignore` ile dışarıda tutulur. `config.json`, `auth/` ve 
 
 ## Özelleştirme
 
-- **Dil**: bot Türkçe için hazır gelir. Başka dil kullanmak için `config.json` içindeki promptları ve `index.js` ile `web.js` içindeki araç açıklamalarını düzenle. Web araması varsayılan olarak Türkçe kaynakları kullanır (`web.js`).
+- **Dil**: iki örnek ayar var: `config.example.json` Türkçe promptlar, `config.example.en.json` İngilizce promptlar içerir. İkisi de promptlarının dilinde cevap verir; İngilizce ayar ayrıca İngilizce bir `opTurnNote` içerir. Başka bir dil için `config.json` içindeki promptları düzenle. `index.js` içindeki araç açıklamaları, log satırları ve arşiv özeti promptu Türkçedir; başka bir dil gerekiyorsa onları da düzenle. Web araması varsayılan olarak Türkçe kaynakları kullanır (`web.js`).
 - **Kişilik**: `systemPrompt`, `opSystemPrompt`, `selfSystemPrompt` ve `opTurnNote` alanlarını düzenle.
 - **Varsayılan hava durumu konumu**: şehir adı olmayan hava durumu sorusunda `web.js` İstanbul'u kullanır. `web.js` içindeki `DEFAULT_PLACE` değerini değiştir.
 - **Cevap uzunluğu**: `maxReplyTokens` değerini değiştir. Promptlar da kısa cevap ister.

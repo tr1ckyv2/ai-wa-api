@@ -73,10 +73,12 @@ npm install
 
 ### 3. Create your config
 
-Copy the example config and edit it:
+Two example configs are included: `config.example.json` with Turkish prompts and `config.example.en.json` with English prompts. Pick one, copy it to `config.json`, and edit it:
 
 ```bash
 copy config.example.json config.json
+# or, for English prompts:
+copy config.example.en.json config.json
 ```
 
 | Field | Meaning |
@@ -201,7 +203,7 @@ All of these are ignored by `.gitignore`. Never commit `config.json`, `auth/` or
 
 ## Customization
 
-- **Language**: the bot is set up for Turkish. To use another language, edit the prompts in `config.json` and the tool descriptions in `index.js` and `web.js`. The web search uses Turkish sources by default (`web.js`).
+- **Language**: two example configs are included: `config.example.json` has Turkish prompts and `config.example.en.json` has English prompts. Both answer in the language of their prompts; the English config also sets an English `opTurnNote`. For other languages, edit the prompts in `config.json`. Tool descriptions in `index.js`, log lines, and the archive summary prompt are in Turkish; edit them if you need another language. The web search uses Turkish sources by default (`web.js`).
 - **Persona**: edit `systemPrompt`, `opSystemPrompt`, `selfSystemPrompt` and `opTurnNote`.
 - **Weather default location**: if a weather question has no city name, `web.js` uses Istanbul. Change `DEFAULT_PLACE` in `web.js`.
 - **Reply length**: change `maxReplyTokens`. The prompts also ask for short replies.
