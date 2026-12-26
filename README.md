@@ -23,6 +23,7 @@ The default prompts and tools are in Turkish; you can change the prompts and per
 - **Memory**: recent history per chat (`memory.json`), a full archive (`arsiv.json`), and a rolling summary for the OP chat (`hafiza-ozet-*.txt`).
 - **KV cache reuse**: the bot saves and restores the llama.cpp slot state, so the system prompt and history are not re-processed on every message.
 - **Anti-repeat**: the bot checks its own recent replies and asks the model to rewrite repeated answers.
+- **Chat commands**: `.yardim`, `.durum` and `.hafiza sil` (owner only, asks for confirmation).
 
 ## Requirements
 
@@ -180,6 +181,16 @@ The doctor prints `OK`, `WARN` and `FAIL` lines and exits with code 1 when a che
 - WhatsApp session: `auth/creds.json` exists, is valid JSON and is paired.
 
 Use `node doctor.js --config <file>` to check another config file and `node doctor.js --model <path>` to check a model file directly.
+
+## Chat commands
+
+The bot checks these commands before it calls the model. Commands are not added to the chat memory.
+
+- `.yardim` — shows the command list and what the bot can do.
+- `.durum` — shows the model, llama-server status, waiting message count, and memory/archive/summary counts for this chat. On the owner's own messages it also shows the PC tool state.
+- `.hafiza sil` — works only on the owner's own messages (self chat, or your own messages in the OP chat). It asks for confirmation; send `.hafiza sil onayla` to delete this chat's recent memory, full archive, summary and cached llama.cpp slot state. Other contacts get a "not allowed" reply.
+
+The command replies can be changed in `config.json` under `texts.commands` (and the command log line under `texts.logs.command`).
 
 ## GPU setup (CUDA)
 

@@ -23,6 +23,7 @@ Varsayılan komutlar ve araçlar Türkçedir; kişiliği ve üslubu `config.json
 - **Bellek**: her sohbet için son mesajlar (`memory.json`), tam arşiv (`arsiv.json`) ve OP sohbeti için dönen özet (`hafiza-ozet-*.txt`).
 - **KV önbelleği**: bot llama.cpp slot durumunu kaydeder ve geri yükler; böylece sistem promptu ve geçmiş her mesajda baştan işlenmez.
 - **Tekrarı önleme**: bot son cevaplarını kontrol eder ve tekrarlanan cevabı bir kez daha yazdırır.
+- **Sohbet komutları**: `.yardim`, `.durum` ve `.hafiza sil` (yalnızca sahip, onay ister).
 
 ## Gereksinimler
 
@@ -180,6 +181,16 @@ Tanılama `OK`, `WARN` ve `FAIL` satırları yazar; bir kontrol başarısızsa �
 - WhatsApp oturumu: `auth/creds.json` var mı, geçerli JSON mu ve eşleştirilmiş mi.
 
 Başka bir ayar dosyasını kontrol etmek için `node doctor.js --config <dosya>`, doğrudan bir model dosyasını kontrol etmek için `node doctor.js --model <yol>` kullan.
+
+## Sohbet komutları
+
+Bot bu komutları modele gitmeden önce kontrol eder. Komutlar sohbet hafızasına eklenmez.
+
+- `.yardim` — komut listesini ve botun neler yapabildiğini gösterir.
+- `.durum` — modeli, llama-server durumunu, bekleyen mesaj sayısını ve bu sohbetin hafıza/arşiv/özet durumunu gösterir. Sahibin kendi mesajlarında bilgisayar araçlarının durumunu da yazar.
+- `.hafiza sil` — yalnızca sahibin kendi mesajlarında çalışır (self chat veya OP sohbette kendi mesajların). Onay ister; `.hafiza sil onayla` yazınca bu sohbetin son hafızasını, tam arşivini, özetini ve kayıtlı llama.cpp slot durumunu siler. Diğer kişilere "yetkin yok" cevabı gider.
+
+Komut cevapları `config.json` içindeki `texts.commands` bölümünden (komut log satırı `texts.logs.command` ile) değiştirilebilir.
 
 ## GPU kurulumu (CUDA)
 

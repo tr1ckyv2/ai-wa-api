@@ -81,6 +81,7 @@ const DEFAULT_TEXTS = {
     summaryFailed: 'Hafiza ozeti yazilamadi: {error}',
     reply: 'Cevap: {seconds} sn, {tokens} token, {chars} karakter.',
     message: 'Mesaj: {who}{tag} ({ids}) -> {content}{suffix}',
+    command: 'Komut {command}: {result}',
     opChatTag: ' [{name} sohbeti]',
     emptyContent: '(bos)',
     imageSuffix: ' [gorsel]',
@@ -115,6 +116,21 @@ const DEFAULT_TEXTS = {
     aboutBlock: '\nHesap sahibi hakkında bilmen gerekenler:\n{about}',
     summaryBlock: '\n{op} ile daha önceki sohbetlerin özeti (unutma, gerektiğinde hatırla; eski detaylar için recall_memory aracını kullanabilirsin):\n{summary}',
     whoLine: '\nŞu an konuştuğun kişinin WhatsApp adı: {name}.',
+  },
+  commands: {
+    help: 'Komutlar:\n.yardim - bu yardım mesajı\n.durum - model, sunucu ve bu sohbetin hafıza durumu\n.hafiza sil - bu sohbetin hafızasını, arşivini ve özetini temizler (onay ister: .hafiza sil onayla)\n\nAyrıca "." ile başlayan her mesaja cevap veriyorum. Güncel bilgi için web araması yapabilir, fotoğraf gönderebilirsin.',
+    status: 'Model: {model}\nllama-server: {server}\nBekleyen mesaj: {queue}\nBu sohbetin hafızası: {history} son mesaj, {archive} arşiv mesajı\nHafıza özeti: {summary}{pcLine}',
+    statusServerOk: 'açık ({ms} ms)',
+    statusServerDown: 'kapalı veya yanıt vermiyor',
+    statusSummaryYes: 'var',
+    statusSummaryNo: 'yok',
+    statusPcLine: '\nBilgisayar araçları: {state}',
+    statusPcOn: 'açık',
+    statusPcOff: 'kapalı',
+    ownerOnly: 'Bu komut yalnızca hesap sahibinin kendi mesajlarında kullanılabilir.',
+    clearConfirm: 'Bu sohbetin hafızası, arşivi ve özeti silinecek. Onaylamak için ".hafiza sil onayla" yaz.',
+    cleared: 'Bu sohbetin hafızası, arşivi ve özeti silindi.',
+    clearUsage: 'Kullanım: .hafiza sil (onay ister) ya da .hafiza sil onayla',
   },
   recallBlock: '[Eski sohbetlerden ilgili alıntılar (cevabında bunları kullan):\n{recall}]',
   summaryPrompt:
@@ -240,6 +256,7 @@ export function configNotices() {
 const sentIds = new Set();
 export const memory = new Map();
 let queue = Promise.resolve();
+let queueDepth = 0;
 let lastStart = 0;
 
 function log(...parts) {
@@ -547,6 +564,79 @@ function runSlotOp(fn) {
   const p = slotChain.then(fn, fn);
   slotChain = p.catch(() => {});
   return p;
+}
+
+// Sohbet komutlarini cozer; komut degilse null doner. Turkce ı/i farkini yok sayar.
+export function parseCommand(raw) {
+  const text = String(raw || '')
+    .trim()
+    .toLocaleLowerCase('tr-TR')
+    .replace(/ı/g, 'i');
+  if (/^yardim(?:\s|$)/.test(text)) return { name: 'help' };
+  if (/^durum(?:\s|$)/.test(text)) return { name: 'status' };
+  const m = text.match(/^hafiza(?:\s+(.*))?$/);
+  if (m) {
+    const sub = (m[1] || '').trim().replace(/\s+/g, ' ');
+    if (sub === 'sil onayla') return { name: 'clearConfirm' };
+    if (sub === 'sil') return { name: 'clearAsk' };
+    return { name: 'clearUsage' };
+  }
+  return null;
+}
+
+// Bu sohbetin hafizasini, arsivini, ozetini ve kayitli slot onbellegini siler.
+async function clearChatMemory(jid, ids, isSelfChat) {
+  memory.delete(jid);
+  archive.delete(jid);
+  saveMemory();
+  saveArchive();
+  const slotKey = contactSlotKey(ids, isSelfChat);
+  await runSlotOp(async () => {
+    removeFiles([summaryPath(slotKey), pendingPath(slotKey), path.join(SLOT_DIR, slotFileName(slotKey))]);
+    if (activeSlotKey === slotKey) activeSlotKey = null;
+  });
+}
+
+// Sohbet komutlarini calistirir; LLM cagrilmaz ve komutlar hafizaya eklenmez.
+export async function runCommand(cmd, ctx) {
+  const { jid, ids, isSelfChat, isOwnerTurn } = ctx;
+  if (!cmd) return null;
+  if (cmd.name === 'help') return T('commands.help');
+  if (cmd.name === 'status') {
+    const t = Date.now();
+    let server = T('commands.statusServerDown');
+    try {
+      const res = await fetch(`${CONFIG.serverUrl}/health`, { signal: AbortSignal.timeout(2500) });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && String(body.status || '').toLowerCase() === 'ok') {
+        server = T('commands.statusServerOk', { ms: Date.now() - t });
+      }
+    } catch {}
+    const slotKey = contactSlotKey(ids, isSelfChat);
+    const history = (memory.get(jid) || []).length;
+    const archived = (archive.get(jid) || []).length;
+    const summary = readTextFile(summaryPath(slotKey)) ? T('commands.statusSummaryYes') : T('commands.statusSummaryNo');
+    const pcLine = isOwnerTurn
+      ? T('commands.statusPcLine', { state: PC_TOOLS_ENABLED ? T('commands.statusPcOn') : T('commands.statusPcOff') })
+      : '';
+    return T('commands.status', {
+      model: CONFIG.model,
+      server,
+      queue: queueDepth,
+      history,
+      archive: archived,
+      summary,
+      pcLine,
+    });
+  }
+  if (cmd.name === 'clearUsage') return T('commands.clearUsage');
+  if (!isOwnerTurn) return T('commands.ownerOnly');
+  if (cmd.name === 'clearAsk') return T('commands.clearConfirm');
+  if (cmd.name === 'clearConfirm') {
+    await clearChatMemory(jid, ids, isSelfChat);
+    return T('commands.cleared');
+  }
+  return null;
 }
 
 function contactSlotKey(ids, isSelfChat) {
@@ -1078,6 +1168,16 @@ async function handleMessage(sock, msg) {
     return;
   }
 
+  const cmd = parseCommand(content);
+  if (cmd) {
+    const answer = await runCommand(cmd, { jid, ids, isSelfChat, isOwnerTurn: isSelfChat || isOwnerMessage });
+    if (answer != null) {
+      log(T('logs.command', { command: content.slice(0, 60), result: answer.replace(/\s+/g, ' ').slice(0, 120) }));
+      await reply(sock, jid, answer, msg);
+      return;
+    }
+  }
+
   let imageDataUrl = '';
   if (img) {
     if (!content) content = T('replies.defaultImagePrompt');
@@ -1171,7 +1271,13 @@ async function start() {
   sock.ev.on('messages.upsert', (ev) => {
     if (ev.type !== 'notify') return;
     for (const msg of ev.messages) {
-      queue = queue.then(() => handleMessage(sock, msg)).catch((e) => log(T('logs.messageError', { error: e?.stack || e })));
+      queueDepth++;
+      queue = queue
+        .then(() => {
+          queueDepth--;
+          return handleMessage(sock, msg);
+        })
+        .catch((e) => log(T('logs.messageError', { error: e?.stack || e })));
     }
   });
 }
