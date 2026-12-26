@@ -195,6 +195,17 @@ Bot bu komutları modele gitmeden önce kontrol eder. Komutlar sohbet hafızası
 
 Komut cevapları `config.json` içindeki `texts.commands` bölümünden (komut log satırı `texts.logs.command` ile) değiştirilebilir.
 
+## Testler ve CI
+
+Depoda sahte bir yerel LLM sunucusu kullanan temel duman testleri var. Model, GPU veya WhatsApp hesabı gerekmez.
+
+```bash
+npm install
+npm test
+```
+
+Testler geçici bir klasörde çalışır; ayar yüklemeyi, araç listelerini, OP sohbet etiketlerini, sohbet komutlarını, mesaj birleştirmeyi, sohbet başına kuyruğu ve LLM zaman aşımını kontrol eder. GitHub Actions her push ve pull request'te `npm ci` ve `npm test` çalıştırır (`.github/workflows/ci.yml`).
+
 ## GPU kurulumu (CUDA)
 
 Bot tarafında değişiklik gerekmez; GPU'yu yalnızca `llama-server` kullanır.

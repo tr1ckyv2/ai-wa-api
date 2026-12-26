@@ -195,6 +195,17 @@ The bot checks these commands before it calls the model. Commands are not added 
 
 The command replies can be changed in `config.json` under `texts.commands` (and the command log line under `texts.logs.command`).
 
+## Tests and CI
+
+The repository includes basic smoke tests that use a fake local LLM server. They need no model, GPU or WhatsApp account.
+
+```bash
+npm install
+npm test
+```
+
+The tests work in a temporary folder and check config loading, tool lists, OP chat tags, chat commands, message merging, per-chat queues and the LLM timeout. GitHub Actions runs `npm ci` and `npm test` on every push and pull request (`.github/workflows/ci.yml`).
+
 ## GPU setup (CUDA)
 
 The bot needs no change on the GPU side; only `llama-server` runs on the GPU.
