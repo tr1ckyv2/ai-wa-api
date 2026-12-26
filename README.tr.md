@@ -154,6 +154,27 @@ ya da `npm start` ya da Windows'ta `start-bot.cmd`. Windows'ta `start-bot-hidden
 - İzinli bir kişiden `.naber` yaz.
 - OP sohbetinde hem OP kişi hem de sen (kendi telefonundan) yazabilirsin. Bot son yazan kişiye cevap verir: `[Sahip]:` sahip modu (bilgisayar araçları açık), `[OP]:` OP kişi kişiliği (bilgisayar araçları kapalı) alır.
 
+## GPU kurulumu (CUDA)
+
+Bot tarafında değişiklik gerekmez; GPU'yu yalnızca `llama-server` kullanır.
+
+1. llama.cpp'nin CUDA derlemesini kullan: hazır CUDA sürümünü indir (`llama-...-bin-win-cuda-x64.zip`) ya da `-DGGML_CUDA=ON` ile derle (örneğin RTX 2080 Ti için `cmake -B build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75`). `llama-server --list-devices` komutunun NVIDIA GPU'nu listelediğini kontrol et.
+2. GPU'ya verilecek katman sayısını `-ngl N` ile ayarla. Kalan katmanlar CPU'da çalışır; yani hibrit kurulum budur. Sığıyorsa `-ngl 99` tüm katmanları GPU'ya koyar.
+3. 16.8 GB'lık örnek model 11 GB karta (örneğin RTX 2080 Ti) tam sığmaz. `-ngl 20` ile başlayıp ayarla:
+
+   ```bash
+   llama-server -m C:\LocalAI\models\gemma-4-26B-A4B-it-uncensored-Q4_K_M.gguf ^
+     --mmproj C:\LocalAI\models\mmproj-gemma-4-26B-A4B-it-Q8_0.gguf ^
+     --alias gemma4-26b -ngl 20 -t 6 -c 16384 -b 1024 -ub 512 -np 1 -fa on ^
+     -ctk q8_0 -ctv q8_0 --jinja --host 127.0.0.1 --port 8080 ^
+     --slot-save-path C:\LocalAI\llama.cpp\slot-cache
+   ```
+
+   - `nvidia-smi` boş VRAM gösterdikçe `-ngl` değerini yükselt. CUDA out of memory hatası alırsan düşür.
+   - Küçük modeller (7B-14B Q4) 11 GB'a tam sığar; onlarda `-ngl 99` kullan.
+   - MoE modellerde uzman katmanlarının bir kısmını CPU'da tutmak için `--n-cpu-moe N` da kullanabilirsin; bu VRAM boşaltır.
+   - `-ngl` değişikliği `config.json` ayarını etkilemez. Modeli ya da promptları değiştirirsen Özelleştirme bölümündeki gibi slot önbelleğini temizle.
+
 ## Nasıl çalışır
 
 ```text

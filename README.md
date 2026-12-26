@@ -154,6 +154,27 @@ On first start:
 - From an allowed contact, send `.naber`.
 - In the OP chat, both the OP contact and you (from your own phone) can write. The bot answers the last writer: `[Owner]:` gets owner mode (with PC tools); `[Op]:` gets the OP contact persona without PC tools.
 
+## GPU setup (CUDA)
+
+The bot needs no change on the GPU side; only `llama-server` runs on the GPU.
+
+1. Use a CUDA build of llama.cpp: download a prebuilt CUDA release (`llama-...-bin-win-cuda-x64.zip`) or build it with `-DGGML_CUDA=ON` (for example `cmake -B build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75` for RTX 2080 Ti). Check that `llama-server --list-devices` lists your NVIDIA GPU.
+2. Set the GPU layers with `-ngl N`. The other layers stay on the CPU, so this is a hybrid setup. `-ngl 99` puts all layers on the GPU when they fit.
+3. The 16.8 GB example model does not fit fully in 11 GB (for example RTX 2080 Ti). Start with `-ngl 20` and adjust:
+
+   ```bash
+   llama-server -m C:\LocalAI\models\gemma-4-26B-A4B-it-uncensored-Q4_K_M.gguf ^
+     --mmproj C:\LocalAI\models\mmproj-gemma-4-26B-A4B-it-Q8_0.gguf ^
+     --alias gemma4-26b -ngl 20 -t 6 -c 16384 -b 1024 -ub 512 -np 1 -fa on ^
+     -ctk q8_0 -ctv q8_0 --jinja --host 127.0.0.1 --port 8080 ^
+     --slot-save-path C:\LocalAI\llama.cpp\slot-cache
+   ```
+
+   - Raise `-ngl` while `nvidia-smi` shows free VRAM. On a CUDA out of memory error, lower it.
+   - Smaller models (7B-14B Q4) fit fully in 11 GB; use `-ngl 99` for them.
+   - For MoE models you can also keep expert layers on the CPU with `--n-cpu-moe N` to free VRAM.
+   - Changing `-ngl` does not change `config.json`. If you change the model or prompts, clear the slot cache as described in Customization.
+
 ## How it works
 
 ```text
