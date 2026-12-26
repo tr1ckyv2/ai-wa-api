@@ -36,7 +36,7 @@ const LLM_TIMEOUT_MS = Number(CONFIG.llmTimeoutMs) > 0 ? Number(CONFIG.llmTimeou
 
 // config.json'daki "texts" alanindaki metinler kullanilir; bos birakilan ya da yazilmayan alanlar
 // asagidaki Turkce varsayilanlari alir. {isim} seklindeki yer tutucular T() tarafindan doldurulur.
-const DEFAULT_TEXTS = {
+export const DEFAULT_TEXTS = {
   tools: {
     webSearch: 'Güncel bilgi, haber, hava durumu, fiyat, maç skoru, son dakika gibi güncel sorularda webde arama yapar ve kısa sonuçlar döndürür.',
     webSearchQuery: 'Arama sorgusu (ör. "İstanbul hava durumu", "son dakika haberler")',

@@ -8,7 +8,8 @@
     "start": "node index.js",
     "setup": "node setup.js",
     "doctor": "node doctor.js",
-    "test": "node --test test/smoke.test.mjs"
+    "test": "node --test test/smoke.test.mjs",
+    "docs:check": "node scripts/check-docs.mjs"
   },
   "engines": {
     "node": ">=20"

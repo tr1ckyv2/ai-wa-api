@@ -164,7 +164,7 @@ Log texts come from `texts.logs` in `config.json` and use Turkish defaults. With
 
 ## Setup wizard and doctor
 
-You can create `config.json` with a short question-and-answer wizard:
+You can create `config.json` with a short question-and-answer wizard (`setup.js`):
 
 ```bash
 npm run setup
@@ -199,14 +199,15 @@ The command replies can be changed in `config.json` under `texts.commands` (and 
 
 ## Tests and CI
 
-The repository includes basic smoke tests that use a fake local LLM server. They need no model, GPU or WhatsApp account.
+The repository includes basic smoke tests (`test/smoke.test.mjs`) that use a fake local LLM server. They need no model, GPU or WhatsApp account. Documentation consistency checks live in `scripts/check-docs.mjs`.
 
 ```bash
 npm install
 npm test
+npm run docs:check
 ```
 
-The tests work in a temporary folder and check config loading, tool lists, OP chat tags, chat commands, message merging, per-chat queues and the LLM timeout. GitHub Actions runs `npm ci` and `npm test` on every push and pull request (`.github/workflows/ci.yml`).
+The smoke tests work in a temporary folder and check config loading, tool lists, OP chat tags, chat commands, message merging, per-chat queues and the LLM timeout. The documentation checks verify that `README.md` and `README.tr.md` have the same section and code block structure, that local links and anchors resolve, that every helper file is mentioned in both READMEs, that both example configs have the same top-level keys and all keys are documented, that the `texts` keys in `config.example.en.json` match the defaults in `index.js`, that the service and plist examples have their basic fields, and that the CI workflow runs both checks. GitHub Actions runs `npm ci`, `npm test` and `npm run docs:check` on every push and pull request (`.github/workflows/ci.yml`).
 
 ## GPU setup (CUDA)
 

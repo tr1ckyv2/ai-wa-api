@@ -164,7 +164,7 @@ Log metinleri `config.json` içindeki `texts.logs` bölümünden gelir ve varsay
 
 ## Kurulum sihirbazı ve tanılama
 
-`config.json` dosyasını kısa bir soru-cevap sihirbazıyla oluşturabilirsin:
+`config.json` dosyasını kısa bir soru-cevap sihirbazıyla (`setup.js`) oluşturabilirsin:
 
 ```bash
 npm run setup
@@ -199,14 +199,15 @@ Komut cevapları `config.json` içindeki `texts.commands` bölümünden (komut l
 
 ## Testler ve CI
 
-Depoda sahte bir yerel LLM sunucusu kullanan temel duman testleri var. Model, GPU veya WhatsApp hesabı gerekmez.
+Depoda sahte bir yerel LLM sunucusu kullanan temel duman testleri (`test/smoke.test.mjs`) var. Model, GPU veya WhatsApp hesabı gerekmez. Belge tutarlılık kontrolleri `scripts/check-docs.mjs` dosyasında.
 
 ```bash
 npm install
 npm test
+npm run docs:check
 ```
 
-Testler geçici bir klasörde çalışır; ayar yüklemeyi, araç listelerini, OP sohbet etiketlerini, sohbet komutlarını, mesaj birleştirmeyi, sohbet başına kuyruğu ve LLM zaman aşımını kontrol eder. GitHub Actions her push ve pull request'te `npm ci` ve `npm test` çalıştırır (`.github/workflows/ci.yml`).
+Duman testleri geçici bir klasörde çalışır; ayar yüklemeyi, araç listelerini, OP sohbet etiketlerini, sohbet komutlarını, mesaj birleştirmeyi, sohbet başına kuyruğu ve LLM zaman aşımını kontrol eder. Belge kontrolleri `README.md` ve `README.tr.md` dosyalarının aynı bölüm ve kod bloğu yapısında olduğunu, yerel bağlantıların ve başlık çengellerinin çözüldüğünü, her yardımcı dosyanın iki README'de de anıldığını, iki örnek ayarın aynı üst düzey anahtarlara sahip olduğunu ve tüm anahtarların belgelendiğini, `config.example.en.json` içindeki `texts` anahtarlarının `index.js` varsayılanlarıyla eşleştiğini, servis ve plist örneklerinin temel alanlarını içerdiğini ve CI iş akışının iki kontrolü de çalıştırdığını doğrular. GitHub Actions her push ve pull request'te `npm ci`, `npm test` ve `npm run docs:check` çalıştırır (`.github/workflows/ci.yml`).
 
 ## GPU kurulumu (CUDA)
 

@@ -18,4 +18,7 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - run: npm test
+      - name: Smoke tests
+        run: npm test
+      - name: Documentation checks
+        run: npm run docs:check
