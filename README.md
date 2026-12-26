@@ -24,6 +24,7 @@ The default prompts and tools are in Turkish; you can change the prompts and per
 - **KV cache reuse**: the bot saves and restores the llama.cpp slot state, so the system prompt and history are not re-processed on every message.
 - **Anti-repeat**: the bot checks its own recent replies and asks the model to rewrite repeated answers.
 - **Chat commands**: `.yardim`, `.durum` and `.hafiza sil` (owner only, asks for confirmation).
+- **Per-chat queues and merging**: every chat has its own queue, so a slow reply or a message burst in one chat does not block commands or message handling in other chats. Consecutive text messages in the same chat are merged into one reply after a short wait (`mergeDelayMs`, default 1500 ms). With one llama-server slot (`-np 1`), model replies are still generated one at a time. Each LLM request has a timeout (`llmTimeoutMs`, default 240000 ms); on timeout the bot sends the fallback reply and the queue keeps going.
 
 ## Requirements
 
@@ -107,6 +108,8 @@ copy config.example.en.json config.json
 | `opMaxHistoryMessages` | Recent messages kept for the OP chat (default 20). |
 | `opTrimBatch` / `opSummaryBatch` | OP history is trimmed in batches and summarized after this many removed messages. |
 | `maxReplyTokens` | Maximum tokens for a normal reply (default 120). OP owner turns can use 400 tokens and up to 8 tool rounds. |
+| `mergeDelayMs` | How long to wait (ms) to merge consecutive text messages from the same chat (default 1500). `0` turns the wait off. |
+| `llmTimeoutMs` | Timeout for one LLM request in ms (default 240000 = 4 minutes). On timeout the bot sends the fallback reply. |
 
 When you change the owner name or `opContactName`, also update the tags in `opSystemPrompt` (`[OwnerName]` / `[OpName]`).
 The example config uses `Alex` and `Jordan`.

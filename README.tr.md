@@ -24,6 +24,7 @@ Varsayılan komutlar ve araçlar Türkçedir; kişiliği ve üslubu `config.json
 - **KV önbelleği**: bot llama.cpp slot durumunu kaydeder ve geri yükler; böylece sistem promptu ve geçmiş her mesajda baştan işlenmez.
 - **Tekrarı önleme**: bot son cevaplarını kontrol eder ve tekrarlanan cevabı bir kez daha yazdırır.
 - **Sohbet komutları**: `.yardim`, `.durum` ve `.hafiza sil` (yalnızca sahip, onay ister).
+- **Sohbet başına kuyruk ve birleştirme**: her sohbetin kendi kuyruğu vardır; bir sohbetteki yavaş cevap ya da mesaj yığılması diğer sohbetlerdeki komutları ve mesaj işlemeyi bekletmez. Aynı sohbete art arda gelen düz metin mesajları kısa bir beklemeden sonra tek cevapta birleştirilir (`mergeDelayMs`, varsayılan 1500 ms). llama-server tek slotla (`-np 1`) çalışırken model cevapları yine sırayla üretilir. Her LLM isteğinin bir zaman aşımı vardır (`llmTimeoutMs`, varsayılan 240000 ms); süre dolunca bot yedek cevabı gönderir ve kuyruk çalışmaya devam eder.
 
 ## Gereksinimler
 
@@ -107,6 +108,8 @@ copy config.example.en.json config.json
 | `opMaxHistoryMessages` | OP sohbetinde tutulan son mesaj sayısı (varsayılan 20). |
 | `opTrimBatch` / `opSummaryBatch` | OP geçmişi toplu olarak kırpılır ve bu kadar mesaj çıkarıldıktan sonra özetlenir. |
 | `maxReplyTokens` | Normal cevap için en fazla token (varsayılan 120). OP sohbetinde sahibin turları 400 token ve en fazla 8 araç turu kullanabilir. |
+| `mergeDelayMs` | Aynı sohbetten art arda gelen düz metin mesajlarını birleştirmek için beklenecek süre (ms, varsayılan 1500). `0` beklemesiz yapar. |
+| `llmTimeoutMs` | Bir LLM isteği için zaman aşımı (ms, varsayılan 240000 = 4 dakika). Süre dolunca bot yedek cevabı gönderir. |
 
 Hesap sahibinin adını veya `opContactName` değerini değiştirince `opSystemPrompt` içindeki etiketleri de güncelle (`[SahipAdi]` / `[OpAdi]`).
 Örnek ayar `Alex` ve `Jordan` isimlerini kullanır.

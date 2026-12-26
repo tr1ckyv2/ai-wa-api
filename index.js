@@ -30,6 +30,9 @@ const MEMORY_FILE = 'memory.json';
 const ARCHIVE_FILE = 'arsiv.json';
 const QR_FILE = 'qr.png';
 const LOG_FILE = 'bot.log';
+// Sohbet basina kuyruk: art arda gelen mesajlari birlestirme suresi ve LLM zaman asimi.
+const MERGE_DELAY_MS = Number.isFinite(Number(CONFIG.mergeDelayMs)) ? Math.max(0, Number(CONFIG.mergeDelayMs)) : 1500;
+const LLM_TIMEOUT_MS = Number(CONFIG.llmTimeoutMs) > 0 ? Number(CONFIG.llmTimeoutMs) : 240000;
 
 // config.json'daki "texts" alanindaki metinler kullanilir; bos birakilan ya da yazilmayan alanlar
 // asagidaki Turkce varsayilanlari alir. {isim} seklindeki yer tutucular T() tarafindan doldurulur.
@@ -88,6 +91,8 @@ const DEFAULT_TEXTS = {
     tool: 'Arac {name}: "{detail}" -> {result}',
     imageDownloadFailed: 'Gorsel indirilemedi: {error}',
     llmError: 'LLM hatasi: {error}',
+    llmTimeout: 'LLM zaman asimi ({seconds} sn).',
+    merged: 'Art arda {count} mesaj birlestirildi.',
     llmHttpError: 'LLM {status}: {body}',
     messageSendFailed: 'Mesaj gonderilemedi: {error}',
     screenshotSendFailed: 'Ekran goruntusu gonderilemedi: {error}',
@@ -255,8 +260,13 @@ export function configNotices() {
 
 const sentIds = new Set();
 export const memory = new Map();
-let queue = Promise.resolve();
-let queueDepth = 0;
+// Llama-server tek slotla calistigi icin LLM turlari sirayla yurur; sohbet kuyruklari bundan bagimsiz ilerler.
+let llmChain = Promise.resolve();
+function runLlmTurn(fn) {
+  const p = llmChain.then(fn, fn);
+  llmChain = p.catch(() => {});
+  return p;
+}
 let lastStart = 0;
 
 function log(...parts) {
@@ -586,14 +596,17 @@ export function parseCommand(raw) {
 
 // Bu sohbetin hafizasini, arsivini, ozetini ve kayitli slot onbellegini siler.
 async function clearChatMemory(jid, ids, isSelfChat) {
-  memory.delete(jid);
-  archive.delete(jid);
-  saveMemory();
-  saveArchive();
-  const slotKey = contactSlotKey(ids, isSelfChat);
-  await runSlotOp(async () => {
-    removeFiles([summaryPath(slotKey), pendingPath(slotKey), path.join(SLOT_DIR, slotFileName(slotKey))]);
-    if (activeSlotKey === slotKey) activeSlotKey = null;
+  // Devam eden LLM turu bitmeden slot dosyalarini silme.
+  return runLlmTurn(async () => {
+    memory.delete(jid);
+    archive.delete(jid);
+    saveMemory();
+    saveArchive();
+    const slotKey = contactSlotKey(ids, isSelfChat);
+    await runSlotOp(async () => {
+      removeFiles([summaryPath(slotKey), pendingPath(slotKey), path.join(SLOT_DIR, slotFileName(slotKey))]);
+      if (activeSlotKey === slotKey) activeSlotKey = null;
+    });
   });
 }
 
@@ -622,7 +635,7 @@ export async function runCommand(cmd, ctx) {
     return T('commands.status', {
       model: CONFIG.model,
       server,
-      queue: queueDepth,
+      queue: queuedMessages(),
       history,
       archive: archived,
       summary,
@@ -863,12 +876,20 @@ async function callLLM(messages, isOp = false, maxTokens = CONFIG.maxReplyTokens
     body.tools = toolsFor(isOp, isSelfChat);
     body.tool_choice = 'auto';
   }
-  const res = await fetch(`${CONFIG.serverUrl}/v1/chat/completions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(240000),
-  });
+  let res;
+  try {
+    res = await fetch(`${CONFIG.serverUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+    });
+  } catch (e) {
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
+      throw new Error(T('logs.llmTimeout', { seconds: Number((LLM_TIMEOUT_MS / 1000).toFixed(1)) }));
+    }
+    throw e;
+  }
 
   if (!res.ok) {
     throw new Error(T('logs.llmHttpError', { status: res.status, body: (await res.text()).slice(0, 300) }));
@@ -952,7 +973,7 @@ async function runTool(name, args, ctx) {
 }
 
 // isOwnerMessage: OP sohbetinde mesaji hesap sahibi kendi telefonundan yazdi (self chat'teki sahip modu).
-export async function askLLM(jid, pushName, userText, ids, isSelfChat, imageDataUrl, isOwnerMessage = false) {
+async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUrl, isOwnerMessage = false) {
   const startedAt = Date.now();
   let usedTokens = 0;
   const isOp = !isSelfChat && isOpUser(ids);
@@ -1086,6 +1107,11 @@ export async function askLLM(jid, pushName, userText, ids, isSelfChat, imageData
   return { text: answer, screenshots };
 }
 
+// Sohbet kuyruklari ayri calisir; LLM turu tek slotlu sunucuyu korumak icin siraya girer.
+export function askLLM(...args) {
+  return runLlmTurn(() => askLLMInner(...args));
+}
+
 function rememberSent(sent) {
   const id = sent?.key?.id;
   if (!id) return;
@@ -1109,7 +1135,175 @@ async function reply(sock, jid, text, msg) {
   await sendMessage(sock, jid, { text }, msg, 'logs.messageSendFailed');
 }
 
-async function handleMessage(sock, msg) {
+// Sohbet basina kuyruk: her sohbet kendi kuyrugunda islenir; ayni sohbete art arda gelen duz metinler birlestirilir.
+const chatQueues = new Map();
+
+function getChatQueue(jid) {
+  let st = chatQueues.get(jid);
+  if (!st) {
+    st = { queue: [], timer: null, running: false };
+    chatQueues.set(jid, st);
+  }
+  return st;
+}
+
+function queuedMessages() {
+  let count = 0;
+  for (const st of chatQueues.values()) {
+    for (const item of st.queue) count += item.jobs ? item.jobs.length : 1;
+  }
+  return count;
+}
+
+function scheduleChatQueue(jid, st) {
+  if (!st.queue.length) return;
+  const next = Math.min(...st.queue.map((item) => item.readyAt));
+  const delay = Math.max(0, next - Date.now());
+  if (st.timer) clearTimeout(st.timer);
+  st.timer = setTimeout(() => {
+    st.timer = null;
+    runChatQueue(jid, st);
+  }, delay);
+}
+
+// Bekleyen eski mesajlari bekletmeden simdi islenebilir yapar (komut, gorsel ya da bos mesaj gelince).
+function releaseQueued(st) {
+  const now = Date.now();
+  for (const item of st.queue) item.readyAt = Math.min(item.readyAt, now);
+}
+
+function enqueueChatJob(job) {
+  const st = getChatQueue(job.jid);
+  const now = Date.now();
+  if (job.type === 'text') {
+    const last = st.queue[st.queue.length - 1];
+    if (last && last.type === 'llm' && last.mergeable) {
+      last.jobs.push(job);
+      last.readyAt = now + MERGE_DELAY_MS;
+      scheduleChatQueue(job.jid, st);
+      return;
+    }
+    st.queue.push({ type: 'llm', jobs: [job], mergeable: true, readyAt: now + MERGE_DELAY_MS });
+    scheduleChatQueue(job.jid, st);
+    return;
+  }
+  releaseQueued(st);
+  if (job.type === 'command') st.queue.push({ type: 'command', job, readyAt: now });
+  else if (job.type === 'empty') st.queue.push({ type: 'empty', job, readyAt: now });
+  else st.queue.push({ type: 'llm', jobs: [job], mergeable: false, readyAt: now });
+  scheduleChatQueue(job.jid, st);
+}
+
+async function runChatQueue(jid, st) {
+  if (st.running) return;
+  st.running = true;
+  try {
+    while (st.queue.length) {
+      const first = st.queue[0];
+      const wait = first.readyAt - Date.now();
+      if (wait > 0) {
+        scheduleChatQueue(jid, st);
+        return;
+      }
+      st.queue.shift();
+      try {
+        await processChatItem(first);
+      } catch (e) {
+        log(T('logs.messageError', { error: e?.stack || e }));
+      }
+    }
+  } finally {
+    st.running = false;
+    if (!st.queue.length) {
+      if (st.timer) {
+        clearTimeout(st.timer);
+        st.timer = null;
+      }
+      chatQueues.delete(jid);
+    } else if (!st.timer) {
+      scheduleChatQueue(jid, st);
+    }
+  }
+}
+
+async function processChatItem(item) {
+  const job = item.jobs ? item.jobs[item.jobs.length - 1] : item.job;
+  const { sock, jid, msg } = job;
+  if (item.type === 'empty') {
+    await reply(sock, jid, T('replies.empty'), msg);
+    return;
+  }
+  if (item.type === 'command') {
+    const answer = await runCommand(item.job.cmd, {
+      jid,
+      ids: item.job.ids,
+      isSelfChat: item.job.isSelfChat,
+      isOwnerTurn: item.job.isOwnerTurn,
+    });
+    if (answer != null) {
+      log(T('logs.command', { command: item.job.content.slice(0, 60), result: answer.replace(/\s+/g, ' ').slice(0, 120) }));
+      await reply(sock, jid, answer, msg);
+    }
+    return;
+  }
+
+  const jobs = item.jobs;
+  if (jobs.length > 1) log(T('logs.merged', { count: jobs.length }));
+  let content = jobs
+    .map((j) => j.content)
+    .filter(Boolean)
+    .join('\n');
+  if (!content) content = T('replies.defaultImagePrompt');
+
+  let imageDataUrl = '';
+  if (job.img) {
+    try {
+      const buf = await downloadMediaMessage(
+        { key: job.msg.key, message: job.msgBody },
+        'buffer',
+        {},
+        { logger: pino({ level: 'silent' }), reuploadRequest: sock.updateMediaMessage }
+      );
+      if (buf && buf.length) imageDataUrl = `data:${job.img.mimetype || 'image/jpeg'};base64,${buf.toString('base64')}`;
+    } catch (e) {
+      log(T('logs.imageDownloadFailed', { error: e?.message || e }));
+    }
+  }
+
+  await sock.sendPresenceUpdate('composing', jid).catch(() => {});
+
+  let answer;
+  let screenshots = [];
+  try {
+    const res = await askLLM(jid, job.who, content, job.ids, job.isSelfChat, imageDataUrl, job.isOwnerMessage);
+    answer = res?.text || '';
+    screenshots = res?.screenshots || [];
+  } catch (e) {
+    log(T('logs.llmError', { error: e?.message || e }));
+    answer = T('replies.llmFailed');
+  }
+  if (!answer) answer = T('replies.emptyAnswer');
+
+  let captionSent = false;
+  for (const file of screenshots) {
+    try {
+      const image = fs.readFileSync(file);
+      // Caption sinirini asarsa cevabi ayri metin olarak gonder.
+      const caption = !captionSent && answer.length <= 1000 ? answer : undefined;
+      const content = caption ? { image, caption } : { image };
+      if ((await sendMessage(sock, jid, content, msg, 'logs.screenshotSendFailed')) && caption) captionSent = true;
+    } catch (e) {
+      log(T('logs.screenshotSendFailed', { error: e?.message || e }));
+    } finally {
+      removeFiles([file]);
+    }
+  }
+  if (!captionSent) await reply(sock, jid, answer, msg);
+  await sock.sendPresenceUpdate('paused', jid).catch(() => {});
+}
+
+// Gelen mesaji filtreler ve sohbetin kuyruguna ekler; LLM cagrisi kuyrukta yapilir.
+export async function handleMessage(sock, msg) {
   const key = msg.key || {};
   const jid = key.remoteJid;
   if (!jid) return;
@@ -1151,7 +1345,7 @@ async function handleMessage(sock, msg) {
     }
   }
 
-  let content = trimmed.slice(1).trim();
+  const content = trimmed.slice(1).trim();
   const who = isOwnerMessage ? OWNER_LABEL : msg.pushName || jidId(jid);
   log(
     T('logs.message', {
@@ -1163,67 +1357,32 @@ async function handleMessage(sock, msg) {
     })
   );
 
+  const job = {
+    sock,
+    msg,
+    jid,
+    msgBody,
+    img,
+    content,
+    who,
+    ids,
+    isSelfChat,
+    isOwnerMessage,
+    isOwnerTurn: isSelfChat || isOwnerMessage,
+  };
+
   if (!content && !img) {
-    await reply(sock, jid, T('replies.empty'), msg);
+    enqueueChatJob({ ...job, type: 'empty' });
     return;
   }
 
   const cmd = parseCommand(content);
   if (cmd) {
-    const answer = await runCommand(cmd, { jid, ids, isSelfChat, isOwnerTurn: isSelfChat || isOwnerMessage });
-    if (answer != null) {
-      log(T('logs.command', { command: content.slice(0, 60), result: answer.replace(/\s+/g, ' ').slice(0, 120) }));
-      await reply(sock, jid, answer, msg);
-      return;
-    }
+    enqueueChatJob({ ...job, type: 'command', cmd });
+    return;
   }
 
-  let imageDataUrl = '';
-  if (img) {
-    if (!content) content = T('replies.defaultImagePrompt');
-    try {
-      const buf = await downloadMediaMessage(
-        { key: msg.key, message: msgBody },
-        'buffer',
-        {},
-        { logger: pino({ level: 'silent' }), reuploadRequest: sock.updateMediaMessage }
-      );
-      if (buf && buf.length) imageDataUrl = `data:${img.mimetype || 'image/jpeg'};base64,${buf.toString('base64')}`;
-    } catch (e) {
-      log(T('logs.imageDownloadFailed', { error: e?.message || e }));
-    }
-  }
-
-  await sock.sendPresenceUpdate('composing', jid).catch(() => {});
-
-  let answer;
-  let screenshots = [];
-  try {
-    const res = await askLLM(jid, who, content, ids, isSelfChat, imageDataUrl, isOwnerMessage);
-    answer = res?.text || '';
-    screenshots = res?.screenshots || [];
-  } catch (e) {
-    log(T('logs.llmError', { error: e?.message || e }));
-    answer = T('replies.llmFailed');
-  }
-  if (!answer) answer = T('replies.emptyAnswer');
-
-  let captionSent = false;
-  for (const file of screenshots) {
-    try {
-      const image = fs.readFileSync(file);
-      // Caption sinirini asarsa cevabi ayri metin olarak gonder.
-      const caption = !captionSent && answer.length <= 1000 ? answer : undefined;
-      const content = caption ? { image, caption } : { image };
-      if (await sendMessage(sock, jid, content, msg, 'logs.screenshotSendFailed') && caption) captionSent = true;
-    } catch (e) {
-      log(T('logs.screenshotSendFailed', { error: e?.message || e }));
-    } finally {
-      removeFiles([file]);
-    }
-  }
-  if (!captionSent) await reply(sock, jid, answer, msg);
-  await sock.sendPresenceUpdate('paused', jid).catch(() => {});
+  enqueueChatJob({ ...job, type: img ? 'image' : 'text' });
 }
 
 async function start() {
@@ -1271,13 +1430,7 @@ async function start() {
   sock.ev.on('messages.upsert', (ev) => {
     if (ev.type !== 'notify') return;
     for (const msg of ev.messages) {
-      queueDepth++;
-      queue = queue
-        .then(() => {
-          queueDepth--;
-          return handleMessage(sock, msg);
-        })
-        .catch((e) => log(T('logs.messageError', { error: e?.stack || e })));
+      handleMessage(sock, msg).catch((e) => log(T('logs.messageError', { error: e?.stack || e })));
     }
   });
 }

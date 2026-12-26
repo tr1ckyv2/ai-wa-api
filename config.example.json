@@ -36,5 +36,7 @@
   "opMaxHistoryMessages": 20,
   "opTrimBatch": 20,
   "opSummaryBatch": 20,
-  "maxReplyTokens": 120
+  "maxReplyTokens": 120,
+  "mergeDelayMs": 1500,
+  "llmTimeoutMs": 240000
 }
