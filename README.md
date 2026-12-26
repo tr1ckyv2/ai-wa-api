@@ -328,10 +328,12 @@ All of these are ignored by `.gitignore`. Never commit `config.json`, `auth/` or
 
 ## Troubleshooting
 
-- **The bot replies but the model is slow**: first replies after a prompt or history change are slower. Watch `bot.log` for `Model isindi` and `hafiza yuklendi`. On CPU, use a smaller model or more threads (`-t`).
-- **`LLM hatasi` in the log**: llama-server is not running, not ready, or `serverUrl`/`model` is wrong. Check `http://127.0.0.1:8080/health` and the llama-server console.
+The log lines below are the default Turkish texts. If you changed `texts.logs` in `config.json` (for example with `config.example.en.json`), your log text is different; the key in parentheses shows which entry to look for.
+
+- **The bot replies but the model is slow**: first replies after a prompt or history change are slower. Watch `bot.log` for the warm-up line (`texts.logs.warmupDone`, default `Model isindi`) and the loaded-memory line (`texts.logs.slotLoaded`, default `... hafizasi yuklendi ...`). On CPU, use a smaller model or more threads (`-t`).
+- **LLM error in the log (`texts.logs.llmError`, default `LLM hatasi`)**: llama-server is not running, not ready, or `serverUrl`/`model` is wrong. Check `http://127.0.0.1:8080/health` and the llama-server console. On a timeout, look for the `texts.logs.llmTimeout` line; the bot sends `texts.replies.llmFailed` as the reply.
 - **QR code does not appear**: delete the `auth/` folder and start the bot again. Scan the new `qr.png`.
-- **`loggedOut` in the log**: the WhatsApp session was removed from the phone. Delete `auth/`, restart, and link the device again.
+- **Session logged out (`texts.logs.loggedOut`, default includes `loggedOut`)**: the WhatsApp session was removed from the phone. Delete `auth/`, restart, and link the device again.
 - **PC tools say they only work on the owner's messages**: that is expected. `pc_run` and `pc_screenshot` work only in self chat or on the owner's own messages in the OP chat, and only on Windows.
 - **PC tool commands cannot start programs**: the bot runs PowerShell from your user home folder. Keep commands non-interactive (no prompts that wait for input).
 

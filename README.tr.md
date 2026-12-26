@@ -328,10 +328,12 @@ Bunların hepsi `.gitignore` ile dışarıda tutulur. `config.json`, `auth/` ve 
 
 ## Sorun giderme
 
-- **Bot cevap veriyor ama model yavaş**: prompt veya geçmiş değiştikten sonra ilk cevaplar daha yavaştır. `bot.log` içinde `Model isindi` ve `hafiza yuklendi` satırlarına bak. CPU'da daha küçük bir model ya da daha fazla iş parçacığı (`-t`) kullan.
-- **Logda `LLM hatasi`**: llama-server çalışmıyor, hazır değil ya da `serverUrl`/`model` yanlış. `http://127.0.0.1:8080/health` adresini ve llama-server konsolunu kontrol et.
+Aşağıdaki log satırları varsayılan Türkçe metinlerdir. `config.json` içinde `texts.logs` değiştirildiyse (örneğin `config.example.en.json` ile) log metni farklı olur; parantez içindeki anahtar hangi satıra bakacağını gösterir.
+
+- **Bot cevap veriyor ama model yavaş**: prompt veya geçmiş değiştikten sonra ilk cevaplar daha yavaştır. `bot.log` içinde ısınma satırına (`texts.logs.warmupDone`, varsayılan `Model isindi`) ve hafıza yükleme satırına (`texts.logs.slotLoaded`, varsayılan `... hafizasi yuklendi ...`) bak. CPU'da daha küçük bir model ya da daha fazla iş parçacığı (`-t`) kullan.
+- **Logda LLM hatası (`texts.logs.llmError`, varsayılan `LLM hatasi`)**: llama-server çalışmıyor, hazır değil ya da `serverUrl`/`model` yanlış. `http://127.0.0.1:8080/health` adresini ve llama-server konsolunu kontrol et. Zaman aşımında `texts.logs.llmTimeout` satırına bak; bot cevap olarak `texts.replies.llmFailed` metnini gönderir.
 - **QR kodu görünmüyor**: `auth/` klasörünü sil ve botu tekrar başlat. Yeni `qr.png` kodunu tara.
-- **Logda `loggedOut`**: WhatsApp oturumu telefondan kaldırılmış. `auth/` klasörünü sil, yeniden başlat ve cihazı tekrar bağla.
+- **Oturum kapatılmış (`texts.logs.loggedOut`, varsayılan `loggedOut` içerir)**: WhatsApp oturumu telefondan kaldırılmış. `auth/` klasörünü sil, yeniden başlat ve cihazı tekrar bağla.
 - **Bilgisayar araçları yalnızca sahibin mesajlarında çalışır diyor**: bu normaldir. `pc_run` ve `pc_screenshot` yalnızca self chat'te ya da OP sohbetindeki sahibin kendi mesajlarında ve yalnızca Windows'ta çalışır.
 - **Bilgisayar aracı program başlatamıyor**: bot PowerShell'i kullanıcı ana klasöründen çalıştırır. Komutları etkileşimsiz tut (girdi bekleyen komutlar verme).
 
