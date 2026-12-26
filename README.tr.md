@@ -1,0 +1,231 @@
+[English](README.md) | **Türkçe**
+
+# ai-wa-api — Yerel WhatsApp Yapay Zekâ Asistanı
+
+WhatsApp ile yerel bir dil modeli arasında köprü kuran, önce yerelde çalışan bir araç.
+[Baileys](https://github.com/WhiskeySockets/Baileys) ile WhatsApp hesabına bağlanır ve mesajları yerel, OpenAI uyumlu sunucuya ([llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server`) gönderir.
+Bulut yapay zekâ servisi gerekmez. Mesajlar, bellek dosyaları ve modeller bilgisayarında kalır.
+
+Bot, gelen her WhatsApp mesajını okur; nokta (`.`) ile başlayan mesajları yerel modele gönderir ve gelen mesajı alıntılayarak cevap yazar.
+Varsayılan komutlar ve araçlar Türkçedir; kişiliği ve üslubu `config.json` içinden değiştirebilirsin.
+
+## Özellikler
+
+- **Kendi bilgisayarında sohbet**: izin verilen sohbetlerde `.` ile başlayan mesajlara cevap verir; görselleri indirip görüntü destekli modele gönderir.
+- **Üç mod**:
+  - **Self chat** ("Kendine mesaj gönder"): hesap sahibi asistanla konuşur; bilgisayar araçlarına tam erişim vardır.
+  - **İki kişili OP sohbeti** (örneğin sevgilinin sohbeti): hem hesap sahibi kendi telefonundan hem de OP kişi yazabilir. Model ikisini karıştırmasın diye her mesaj `[Sahip]` veya `[OP]` etiketiyle gönderilir. Bilgisayar araçları yalnızca hesap sahibinin kendi mesajlarında çalışır.
+  - **Normal kişiler**: asistan, hesap sahibinin asistanı olarak cevap verir; onun yerine geçmez.
+- **Araçlar**:
+  - `web_search`: hava durumu (Open-Meteo), haberler ve web sonuçları (Bing RSS, Google News RSS, Wikipedia). API anahtarı gerekmez.
+  - `recall_memory`: tüm sohbet arşivinde eski detayları arar. OP sohbetinde kullanılır.
+  - `pc_run` ve `pc_screenshot` (yalnızca Windows, yalnızca hesap sahibi): PowerShell komutu çalıştırır ve ekran görüntüsü alır; ekran görüntüsü WhatsApp'a fotoğraf olarak gider.
+- **Bellek**: her sohbet için son mesajlar (`memory.json`), tam arşiv (`arsiv.json`) ve OP sohbeti için dönen özet (`hafiza-ozet-*.txt`).
+- **KV önbelleği**: bot llama.cpp slot durumunu kaydeder ve geri yükler; böylece sistem promptu ve geçmiş her mesajda baştan işlenmez.
+- **Tekrarı önleme**: bot son cevaplarını kontrol eder ve tekrarlanan cevabı bir kez daha yazdırır.
+
+## Gereksinimler
+
+- **Node.js 20 veya üzeri**.
+- OpenAI uyumlu `/v1/chat/completions` uç noktası olan **llama.cpp `llama-server`**.
+  - **Araç çağırmayı** destekleyen bir sohbet modeli ve görseller için uyumlu bir **mmproj** dosyası kullan.
+  - Örnek ayar `gemma-4-26B-A4B-it-uncensored-Q4_K_M.gguf` ve `mmproj-gemma-4-26B-A4B-it-Q8_0.gguf` modelini kullanır; takma adı `gemma4-26b`.
+  - Araç destekleyen her model çalışır; `model`, `serverUrl` ve başlatma betiğini buna göre güncelle.
+- `pc_run` ve `pc_screenshot` için **Windows 10/11**. Diğer özellikler Linux ve macOS'ta da çalışır.
+- Bot için bir **WhatsApp hesabı**. Kendi numaranı kullanabilirsin (o zaman testler self chat'te yapılır) ya da ayrı bir numara kullanabilirsin.
+
+## Kurulum
+
+### 1. Kodu al ve bağımlılıkları kur
+
+```bash
+git clone https://github.com/tr1ckyv2/ai-wa-api.git
+cd ai-wa-api
+npm install
+```
+
+### 2. llama-server'ı kur ve başlat
+
+1. llama.cpp'yi `llama-server` ile indir veya derle.
+2. Araç destekleyen bir GGUF modelini ve görüntü için mmproj dosyasını bir klasöre indir, örneğin `C:\LocalAI\models`. GGUF dosyasını paralel parçalarla indirmek için `download-model.sh` kullanabilirsin:
+
+   ```bash
+   bash download-model.sh "<gguf-url>" "/c/LocalAI/models/model.gguf" 8
+   ```
+
+3. Sunucuyu başlat. Örnek komut:
+
+   ```bash
+   llama-server -m C:\LocalAI\models\gemma-4-26B-A4B-it-uncensored-Q4_K_M.gguf ^
+     --mmproj C:\LocalAI\models\mmproj-gemma-4-26B-A4B-it-Q8_0.gguf ^
+     --alias gemma4-26b -t 6 -c 16384 -b 1024 -ub 512 -np 1 -fa on ^
+     -ctk q8_0 -ctv q8_0 --jinja --host 127.0.0.1 --port 8080 ^
+     --slot-save-path C:\LocalAI\llama.cpp\slot-cache
+   ```
+
+   - `-t` CPU iş parçacığı sayısıdır. CPU çekirdek sayına göre ayarla (örneğin `6` ya da `8`). GPU varsa `-ngl 99` ekle (ya da VRAM'ine sığan katman sayısını yaz).
+   - `--jinja` araç çağırmalı sohbet şablonunu açar. Açık kalsın.
+   - Görseller için `--mmproj` gerekir. Modelin görüntü desteği yoksa bu satırı çıkar.
+   - `--slot-save-path`, `config.json` içindeki `slotDir` ile aynı klasörü göstermelidir.
+   - `-np 1` tek paralel istek yuvası demektir. `1` olarak kalsın.
+   - Sunucuyu kontrol et: `http://127.0.0.1:8080/health` adresini tarayıcıda aç ya da `curl http://127.0.0.1:8080/health` çalıştır. Yanıt gelmeli.
+4. Windows'ta `start-llama.cmd` içindeki yolları düzenleyip çalıştırabilirsin. `start-llama-hidden.vbs` sunucuyu konsol penceresi olmadan başlatır.
+
+### 3. Ayar dosyanı oluştur
+
+Örnek ayarı kopyala ve düzenle:
+
+```bash
+copy config.example.json config.json
+```
+
+| Alan | Anlamı |
+| --- | --- |
+| `model` | llama-server'a gönderilen model takma adı (`--alias`). |
+| `serverUrl` | llama-server adresi, varsayılan `http://127.0.0.1:8080`. |
+| `slotDir` | Kaydedilen llama.cpp slot dosyalarının klasörü. `--slot-save-path` ile aynı olmalı. |
+| `owner.name` | Senin adın. İlk kelime mesaj etiketi olarak kullanılır; örneğin `Alex` ise `[Alex]: ...` olur. |
+| `owner.profileFile` | Seninle ilgili bilgilerin olduğu metin dosyası; sistem promptuna eklenir. `owner-profile.example.txt` dosyasını `owner-profile.txt` olarak kopyala ve düzenle. |
+| `owner.about` | Seninle ilgili ek bilgiler, düz metin olarak. Profil dosyası boşsa ya da yoksa kullanılır. |
+| `opContactName` | OP kişinin görünen adı ve mesaj etiketi; örneğin `Jordan` ise `[Jordan]: ...` olur. |
+| `contacts` | Telefon ID'leri ve ilişki etiketleri (örneğin `"905000000001": "sevgilisi"`). |
+| `allowedIds` | Botun cevap verdiği telefon ID'leri. OP kişinin telefon numarasını buraya yaz. |
+| `opIds` | OP (tam) yetkisi olan telefon ID'leri. OP kişinin telefon numarasını buraya yaz. |
+| `opChatIds` | İki kişili OP sohbetinin sohbet ID'leri. Bu kişinin hem telefon numarasını (PN) hem de LID'sini kullan; çünkü WhatsApp mesajı ikisinden biriyle gönderebilir. Eski `semaChatIds` anahtarı da kabul edilir. |
+| `systemPrompt` | Normal kişiler için sistem promptu. |
+| `opSystemPrompt` | İki kişili OP sohbeti için sistem promptu. Kimin `[Sahip]`, kimin `[OP]` olarak yazdığını anlatır. |
+| `selfSystemPrompt` | Self chat için sistem promptu (sen asistanına yazıyorsun). |
+| `opTurnNote` | OP kişinin her mesajına eklenen isteğe bağlı not. Varsayılan not için `""` bırak. Bu kişi için kişilik veya üslup ayarlamakta kullanılır. |
+| `replyInGroups` | Gruplarda cevap vermek için `true` yap (varsayılan kapalı). |
+| `replyToSelfChat` | Self chat'te kendi `.` mesajlarına cevap vermek için `true` kalsın. |
+| `maxHistoryMessages` | Normal sohbetlerde tutulan son mesaj sayısı (varsayılan 8). |
+| `opMaxHistoryMessages` | OP sohbetinde tutulan son mesaj sayısı (varsayılan 20). |
+| `opTrimBatch` / `opSummaryBatch` | OP geçmişi toplu olarak kırpılır ve bu kadar mesaj çıkarıldıktan sonra özetlenir. |
+| `maxReplyTokens` | Normal cevap için en fazla token (varsayılan 120). OP sohbetinde sahibin turları 400 token ve en fazla 8 araç turu kullanabilir. |
+
+Hesap sahibinin adını veya `opContactName` değerini değiştirince `opSystemPrompt` içindeki etiketleri de güncelle (`[SahipAdi]` / `[OpAdi]`).
+Örnek ayar `Alex` ve `Jordan` isimlerini kullanır.
+
+### 4. WhatsApp sohbet ID'lerini bul
+
+WhatsApp bir kişi için iki ID kullanır:
+
+- **Telefon numarası (PN)**: ülke kodu ve numara, sadece rakam, `+` yok. Örnek: `905551112233`.
+- **LID**: WhatsApp'ın yeni sohbetlerde kullandığı sayısal ID. Telefon numarasından farklıdır.
+
+Bulma adımları:
+
+1. Telefon numarasını `allowedIds` ve `contacts` listelerine ekle.
+2. Botu başlat (sonraki adım) ve o kişinin telefonundan `.test` gönder.
+3. `bot.log` dosyasına bak. Şuna benzer bir satır görürsün:
+
+   ```text
+   Mesaj: Name (905551112233, 123456789012345) -> test
+   ```
+
+   İlk değer telefon numarası, ikinci değer varsa LID'dir.
+4. OP sohbeti için iki ID'yi de `opChatIds` listesine ekle. Telefon numarasını `opIds` ve `allowedIds` listelerine de ekle.
+
+Self chat için ID gerekmez. Bot bunu kendi hesabından anlar (kendi sohbetindeki `fromMe` mesajları).
+
+### 5. Botu başlat
+
+```bash
+node index.js
+```
+
+ya da `npm start` ya da Windows'ta `start-bot.cmd`. Windows'ta `start-bot-hidden.vbs` botu arka planda çalıştırır.
+
+İlk açılışta:
+
+1. Terminalde bir QR kodu çıkar ve `qr.png` dosyasına kaydedilir.
+2. Telefonunda **WhatsApp → Bağlı cihazlar → Cihaz bağla** yolunu aç ve QR kodunu tara.
+3. Bağlanınca logda `WhatsApp baglandi. Hesap: ...` görünür.
+4. Bot açılışta modeli ısıtır; böylece ilk cevap daha hızlı gelir. CPU'da bu biraz sürebilir. `bot.log` içinde `Model isindi` satırına bak.
+
+### 6. Test et
+
+- WhatsApp'ta **Kendine mesaj gönder** sohbetini aç ve `.merhaba` yaz. Bot cevap vermeli ve mesajını alıntılamalı.
+- Web aracını denemek için `.hava durumu` yaz.
+- Görüntü modelini denemek için `.` ile başlayan açıklamayla bir fotoğraf gönder.
+- İzinli bir kişiden `.naber` yaz.
+- OP sohbetinde hem OP kişi hem de sen (kendi telefonundan) yazabilirsin. Bot son yazan kişiye cevap verir: `[Sahip]:` sahip modu (bilgisayar araçları açık), `[OP]:` OP kişi kişiliği (bilgisayar araçları kapalı) alır.
+
+## Nasıl çalışır
+
+```text
+WhatsApp mesajı ("." ile başlar)
+        |
+        v
+index.js (Baileys) ── mesajı etiketler (OP sohbetinde [Sahip]/[OP])
+        |
+        v
+llama-server /v1/chat/completions  <── memory.json + arsiv.json + özet
+        |
+        v
+gelen mesajı alıntılayarak cevap (metin ve isteğe bağlı ekran görüntüsü)
+```
+
+- Her sohbetin geçmişi `memory.json` içinde tutulur. Uzun sohbetler ayrıca `arsiv.json` dosyasına kaydedilir.
+- OP sohbetinde son pencereden çıkan eski mesajlar `hafiza-ozet-<id>.txt` dosyasında özetlenir ve sistem promptuna eklenir.
+- Bot her kişi için llama.cpp slot durumunu `slotDir` içinde kaydeder ve sonraki mesajdan önce geri yükler. Bu, CPU'da cevapları hızlı tutar.
+- Cevap son cevaplara çok benziyorsa bot modelden cevabı bir kez yeniden yazmasını ister.
+
+## Çalışma anında oluşan dosyalar
+
+| Dosya | Amacı |
+| --- | --- |
+| `auth/` | WhatsApp oturumu. Gizli tut. |
+| `config.json` | Ayarların. Git'e girmez. |
+| `memory.json` | Her sohbet için son mesaj geçmişi. |
+| `arsiv.json` | Tam mesaj arşivi. |
+| `hafiza-ozet-*.txt` | OP sohbeti için dönen özet. |
+| `hafiza-bekleyen-*.json` | Özetlenmeyi bekleyen mesajlar. |
+| `bot.log` | Log dosyası. |
+| `qr.png` | Cihaz bağlamak için geçici QR kodu. |
+| `slot-cache` dosyaları (`slotDir`) | llama.cpp KV önbellek dosyaları. |
+
+Bunların hepsi `.gitignore` ile dışarıda tutulur. `config.json`, `auth/` ve bellek dosyalarını asla commit etme.
+
+## Windows yardımcıları
+
+- `start-llama.cmd` / `start-llama-hidden.vbs`: llama-server'ı başlatır. Önce en üstteki yolları düzenle.
+- `start-bot.cmd` / `start-bot-hidden.vbs`: botu başlatır.
+- `install-autostart.ps1`: Windows Başlangıç klasörüne llama-server ve bot için kısayol ekler:
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File install-autostart.ps1
+  ```
+
+- `download-model.sh`: GGUF dosyasını paralel parçalarla indirir (Windows'ta Git Bash veya herhangi bir bash, Linux, macOS ile çalışır).
+
+## Özelleştirme
+
+- **Dil**: bot Türkçe için hazır gelir. Başka dil kullanmak için `config.json` içindeki promptları ve `index.js` ile `web.js` içindeki araç açıklamalarını düzenle. Web araması varsayılan olarak Türkçe kaynakları kullanır (`web.js`).
+- **Kişilik**: `systemPrompt`, `opSystemPrompt`, `selfSystemPrompt` ve `opTurnNote` alanlarını düzenle.
+- **Varsayılan hava durumu konumu**: şehir adı olmayan hava durumu sorusunda `web.js` İstanbul'u kullanır. `web.js` içindeki `DEFAULT_PLACE` değerini değiştir.
+- **Cevap uzunluğu**: `maxReplyTokens` değerini değiştir. Promptlar da kısa cevap ister.
+- **Model**: `config.json` içindeki `model` ile başlatma betiğindeki `--alias` / `-m` değerlerini değiştir.
+- **Slot önbelleğini temizle**: modeli ya da sistem promptlarını değiştirdiysen ve cevaplar tuhaf geliyorsa veya bot açılışta takılıyorsa botu durdur, `slotDir` içindeki dosyaları (`slot-*.bin`, `warmup.bin`) sil ve tekrar başlat. Önbellek yeniden oluşturulur.
+
+## Sorun giderme
+
+- **Bot cevap veriyor ama model yavaş**: prompt veya geçmiş değiştikten sonra ilk cevaplar daha yavaştır. `bot.log` içinde `Model isindi` ve `hafiza yuklendi` satırlarına bak. CPU'da daha küçük bir model ya da daha fazla iş parçacığı (`-t`) kullan.
+- **Logda `LLM hatasi`**: llama-server çalışmıyor, hazır değil ya da `serverUrl`/`model` yanlış. `http://127.0.0.1:8080/health` adresini ve llama-server konsolunu kontrol et.
+- **QR kodu görünmüyor**: `auth/` klasörünü sil ve botu tekrar başlat. Yeni `qr.png` kodunu tara.
+- **Logda `loggedOut`**: WhatsApp oturumu telefondan kaldırılmış. `auth/` klasörünü sil, yeniden başlat ve cihazı tekrar bağla.
+- **Bilgisayar araçları yalnızca sahibin mesajlarında çalışır diyor**: bu normaldir. `pc_run` ve `pc_screenshot` yalnızca self chat'te ya da OP sohbetindeki sahibin kendi mesajlarında ve yalnızca Windows'ta çalışır.
+- **Bilgisayar aracı program başlatamıyor**: bot PowerShell'i kullanıcı ana klasöründen çalıştırır. Komutları etkileşimsiz tut (girdi bekleyen komutlar verme).
+
+## Güvenlik notları
+
+- `pc_run` PowerShell komutlarını senin Windows kullanıcı yetkilerinle çalıştırır. Sahibin WhatsApp hesabını ve `opIds` / `opChatIds` listelerini bilgisayarına tam erişim olarak düşün.
+- `auth/` klasörü tam bir WhatsApp oturumudur. Paylaşma ve commit etme.
+- Bu köprü yerel model sunucunla konuşur ama web arama sonuçlarını herkese açık servislerden de çeker (Open-Meteo, Bing, Google News, Wikipedia).
+- WhatsApp'ı resmî olmayan kütüphanelerle otomatikleştirmek WhatsApp'ın şartlarına aykırı olabilir. Sorumlu kullan, risk sana aittir.
+
+## Lisans
+
+Bu proje [MIT Lisansı](LICENSE) ile lisanslıdır.
+
+Telif hakkı (c) 2026 tr1ckyv2

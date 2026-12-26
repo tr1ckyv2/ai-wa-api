@@ -1,3 +1,5 @@
+**English** | [Türkçe](README.tr.md)
+
 # ai-wa-api — Local WhatsApp AI Assistant
 
 A local-first bridge between WhatsApp and a local LLM.
@@ -224,4 +226,6 @@ All of these are ignored by `.gitignore`. Never commit `config.json`, `auth/` or
 
 ## License
 
-No license file is included. All rights belong to the repository owner unless a license is added.
+This project is licensed under the [MIT License](LICENSE).
+
+Copyright (c) 2026 tr1ckyv2
