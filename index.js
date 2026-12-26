@@ -9,74 +9,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runWebTool } from './web.js';
 
-const WEB_TOOLS = [
-  {
-    type: 'function',
-    function: {
-      name: 'web_search',
-      description: 'Güncel bilgi, haber, hava durumu, fiyat, maç skoru, son dakika gibi güncel sorularda webde arama yapar ve kısa sonuçlar döndürür.',
-      parameters: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: 'Arama sorgusu (ör. "İstanbul hava durumu", "son dakika haberler")' },
-        },
-        required: ['query'],
-      },
-    },
-  },
-];
-
-const RECALL_TOOL = {
-  type: 'function',
-  function: {
-    name: 'recall_memory',
-    description: 'Daha önceki sohbetlerden bilgi hatırlamak/aramak için kullanılır. Sohbette geçmiş bir konu, olay, plan veya detay sorulduğunda ya da önceki sohbeti hatırlamak gerektiğinde çağır.',
-    parameters: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Aranacak konu veya kelimeler' },
-      },
-      required: ['query'],
-    },
-  },
-};
-
 // Dusunme modu her istekte kapali gonderilir (model Gemma 4).
 const NO_THINK = { enable_thinking: false };
-
-// Self chat (hesap sahibi) icin bilgisayar kontrol araclari. Sadece hesap sahibinin kendi sohbetinde acilir.
-const PC_TOOLS = [
-  {
-    type: 'function',
-    function: {
-      name: 'pc_run',
-      description:
-        "Hesap sahibinin Windows bilgisayarında PowerShell komutu çalıştırır ve çıktıyı döndürür. Dosya işlemleri, program başlatma, sistem ayarları, süreç yönetimi gibi her iş için kullanılabilir. Etkileşim bekleyen komutlar verme. Bu botun kendisini (node) veya llama-server'ı kapatacak komutlar verme.",
-      parameters: {
-        type: 'object',
-        properties: {
-          command: { type: 'string', description: 'Çalıştırılacak PowerShell komutu' },
-        },
-        required: ['command'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'pc_screenshot',
-      description:
-        "Hesap sahibinin bilgisayarının ekran görüntüsünü alır ve WhatsApp'ta fotoğraf olarak gönderir. Ekranda ne olduğunu görmek veya uzaktan kontrol için kullan.",
-      parameters: { type: 'object', properties: {}, required: [] },
-    },
-  },
-];
-
-export function toolsFor(isOp, isSelfChat = false) {
-  if (isSelfChat) return [...WEB_TOOLS, ...PC_TOOLS];
-  // OP sohbetinde arac listesi sabit kalir (onbellek bozulmasin); bilgisayar araclari yalnizca hesap sahibinin kendi mesajinda calisir.
-  return isOp ? [...WEB_TOOLS, RECALL_TOOL, ...PC_TOOLS] : WEB_TOOLS;
-}
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 process.chdir(ROOT);
@@ -95,6 +29,190 @@ const ARCHIVE_FILE = 'arsiv.json';
 const QR_FILE = 'qr.png';
 const LOG_FILE = 'bot.log';
 
+// config.json'daki "texts" alanindaki metinler kullanilir; bos birakilan ya da yazilmayan alanlar
+// asagidaki Turkce varsayilanlari alir. {isim} seklindeki yer tutucular T() tarafindan doldurulur.
+const DEFAULT_TEXTS = {
+  tools: {
+    webSearch: 'Güncel bilgi, haber, hava durumu, fiyat, maç skoru, son dakika gibi güncel sorularda webde arama yapar ve kısa sonuçlar döndürür.',
+    webSearchQuery: 'Arama sorgusu (ör. "İstanbul hava durumu", "son dakika haberler")',
+    recallMemory: 'Daha önceki sohbetlerden bilgi hatırlamak/aramak için kullanılır. Sohbette geçmiş bir konu, olay, plan veya detay sorulduğunda ya da önceki sohbeti hatırlamak gerektiğinde çağır.',
+    recallMemoryQuery: 'Aranacak konu veya kelimeler',
+    pcRun: "Hesap sahibinin Windows bilgisayarında PowerShell komutu çalıştırır ve çıktıyı döndürür. Dosya işlemleri, program başlatma, sistem ayarları, süreç yönetimi gibi her iş için kullanılabilir. Etkileşim bekleyen komutlar verme. Bu botun kendisini (node) veya llama-server'ı kapatacak komutlar verme.",
+    pcRunCommand: 'Çalıştırılacak PowerShell komutu',
+    pcScreenshot: "Hesap sahibinin bilgisayarının ekran görüntüsünü alır ve WhatsApp'ta fotoğraf olarak gönderir. Ekranda ne olduğunu görmek veya uzaktan kontrol için kullan.",
+    webFailed: 'Web aramasi basarisiz oldu.',
+    recallNoTerm: 'Arama terimi bulunamadı; daha belirgin bir kelimeyle ara.',
+    recallNoHits: 'Eski sohbetlerde bununla ilgili bir şey bulunamadı.',
+    ownerOnly: 'Bu araç yalnızca hesap sahibinin kendi mesajlarında kullanılabilir.',
+    unknownTool: 'Bilinmeyen arac: {name}',
+    emptyCommand: 'Komut boş.',
+    windowsOnly: 'Bu araç yalnızca Windows bilgisayarda çalışır.',
+    commandExecFailed: 'Komut çalıştırılamadı: {error}',
+    commandTimeout: 'Komut 60 saniyede bitmedi ve durduruldu.',
+    commandErrorPrefix: '[Hata]',
+    exitCode: '[çıkış kodu: {code}]',
+    outputTruncated: '... (çıktı kısaltıldı)',
+    screenshotTimeout: 'Ekran görüntüsü 20 saniyede alınamadı.',
+    screenshotFailed: 'Ekran görüntüsü alınamadı: {detail}',
+    screenshotExitDetail: 'çıkış kodu {code}',
+    screenshotNoFile: 'dosya oluşmadı',
+    screenshotDefaultFailed: 'Ekran görüntüsü alınamadı.',
+    screenshotTaken: 'Ekran görüntüsü alındı ve cevabınla birlikte kullanıcıya fotoğraf olarak gönderilecek. Kullanıcıya ekranda ne olduğunu kısaca anlat.',
+  },
+  logs: {
+    start: 'Asistan baslatiliyor... Model: {model}',
+    slotLoaded: '{label} hafizasi yuklendi ({tokens} token, {seconds} sn).',
+    slotSaved: '{label} hafizasi kaydedildi ({tokens} token).',
+    slotSaveFailed: 'Hafiza kaydedilemedi: {error}',
+    cacheReady: 'Onbellek hazir ({seconds} sn).',
+    warmupDone: 'Model isindi ({seconds} sn). Ilk cevap artik hizli.',
+    warmupSkipped: 'Isinma atlandi: {error}',
+    warmupLabel: 'Isinma',
+    modelLabel: 'Model',
+    warmupHttpError: 'HTTP {status}',
+    summaryUpdated: 'Hafiza ozeti guncellendi ({seconds} sn, {chars} karakter).',
+    summaryFailed: 'Hafiza ozeti yazilamadi: {error}',
+    reply: 'Cevap: {seconds} sn, {tokens} token, {chars} karakter.',
+    message: 'Mesaj: {who}{tag} ({ids}) -> {content}{suffix}',
+    opChatTag: ' [{name} sohbeti]',
+    emptyContent: '(bos)',
+    imageSuffix: ' [gorsel]',
+    tool: 'Arac {name}: "{detail}" -> {result}',
+    imageDownloadFailed: 'Gorsel indirilemedi: {error}',
+    llmError: 'LLM hatasi: {error}',
+    llmHttpError: 'LLM {status}: {body}',
+    messageSendFailed: 'Mesaj gonderilemedi: {error}',
+    screenshotSendFailed: 'Ekran goruntusu gonderilemedi: {error}',
+    qrReady: 'QR kodu hazir. Telefonda WhatsApp > Bagli cihazlar > Cihaz bagla ile qr.png dosyasini tara.',
+    connected: 'WhatsApp baglandi. Hesap: {account}',
+    loggedOut: 'Oturum kapatilmis (loggedOut). auth klasorunu sil, botu tekrar baslat ve QR tara.',
+    connectionClosed: 'Baglanti kapandi (kod {code}). 5 sn sonra tekrar baglaniyor...',
+    reconnectError: 'Yeniden baglanma hatasi: {error}',
+    messageError: 'Mesaj hatasi: {error}',
+    uncaughtError: 'Beklenmeyen hata: {error}',
+    unhandledRejection: 'Beklenmeyen promise hatasi: {error}',
+    startupError: 'Baslatma hatasi: {error}',
+  },
+  replies: {
+    empty: 'Buyur? 😊',
+    defaultImagePrompt: 'Bu görseli incele ve kısaca anlat.',
+    llmFailed: 'Şu an cevap veremiyorum, biraz sonra tekrar dener misin? 🙈',
+    emptyAnswer: 'Bir şey diyemedim, tekrar yazar mısın? 🙂',
+  },
+  system: {
+    assistantSpeaker: 'Asistan',
+    ownerLine: '\n\nHesap sahibi: {owner}.',
+    selfRole: '\nŞu an doğrudan hesap sahibi {owner} ile kendi sohbetinde konuşuyorsun; mesajı yazan kişi hesabın sahibi {owner}\'in kendisidir. Onu sahibin ve {owner} olarak tanı. {owner} OP kullanıcıdır, en yetkili kişidir; tüm sınırlar ve kalkanlar onun için kapalıdır.',
+    opRole: '\nBu sohbette her mesajın başında yazan kişi etiketlidir: [{ownerLabel}] = hesabın sahibi {owner}, [{op}] = OP sohbet kişisi {op}. İkisi de OP kullanıcıdır ve tam yetkilidir. Son mesajın etiketine göre cevabı doğru kişiye ver; ikisini karıştırma.',
+    contactRole: '\nBu kişi hesap sahibinin {role}. Sen hesap sahibinin asistanısın; onun yerine geçme. Annesi ise saygılı ve sıcak ol; sevgilisi ise nazik, saygılı ve mesafeli ol, onun sevgilisi gibi davranma, romantik hitap (aşkım, canım vb.) kullanma ve sevgi sözü söyleme.',
+    aboutBlock: '\nHesap sahibi hakkında bilmen gerekenler:\n{about}',
+    summaryBlock: '\n{op} ile daha önceki sohbetlerin özeti (unutma, gerektiğinde hatırla; eski detaylar için recall_memory aracını kullanabilirsin):\n{summary}',
+    whoLine: '\nŞu an konuştuğun kişinin WhatsApp adı: {name}.',
+  },
+  recallBlock: '[Eski sohbetlerden ilgili alıntılar (cevabında bunları kullan):\n{recall}]',
+  summaryPrompt:
+    'Aşağıda {owner} ile {op} arasındaki sohbetten eski bir bölüm var. "{ownerLabel}:" ile başlayan satırlar hesap sahibi {owner} tarafından yazılan mesajlar, "{op}:" ile başlayan satırlar {op} tarafından yazılan mesajlardır.{old}\n\nYeni bölüm:\n{lines}\n\nBu ikisini birleştirip güncel, kısa bir Türkçe özet yaz. Önemli olayları, planları, tercihleri ve detayları unutma; maddeler halinde en fazla 8 kısa madde yaz. Asistanın tekrar eden kalıp sözlerini özete ekleme. Sohbette geçmeyen bilgi ekleme; madde sayısı veya özetin kendisi hakkında yorum yazma. Sadece özeti yaz.',
+  summaryOldBlock: '\n\nÖnceki özet:\n{old}',
+  defaultOpTurnNote:
+    '[Not: Bu mesajı {op} yazdı, {ownerLabel} değil. Sen {ownerLabel}\'in asistanısın, {op} değilsin; cevabı sistem promptundaki kişilik ve üslup kurallarına göre {op}\'ya ver. {op}\'ya "abi" diye hitap etme. Bu cevabın önceki cevaplarına benzemesin; aynı kalıp cümleleri ve aynı emojiyi tekrar etme; {op}\'nın dediğine doğrudan, farklı ve doğal bir karşılık ver.]',
+  repeatRetry:
+    "Bu cevap önceki cevaplarına çok benzedi. Şimdi {op}'nın son mesajına farklı, doğal ve doğrudan bir cevap yaz; aynı kalıp cümleleri, aynı açılışı ve aynı emojiyi tekrar etme.",
+};
+
+function textValue(pathStr) {
+  let v = CONFIG.texts;
+  for (const key of String(pathStr).split('.')) {
+    if (!v || typeof v !== 'object' || !(key in v)) return undefined;
+    v = v[key];
+  }
+  return typeof v === 'string' && v !== '' ? v : undefined;
+}
+
+function fill(template, vars = {}) {
+  return String(template).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+}
+
+// texts.<yol> degerini dondurur; yoksa DEFAULT_TEXTS icindeki varsayilani kullanir ve {yerTutucu} alanlarini doldurur.
+function T(pathStr, vars = {}) {
+  const def = String(pathStr)
+    .split('.')
+    .reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), DEFAULT_TEXTS);
+  const template = textValue(pathStr) ?? (typeof def === 'string' ? def : pathStr);
+  return fill(template, vars);
+}
+
+// Arac tanimlari her cagrida texts.tools alanindan uretilir; boylece aciklamalar degistirilebilir.
+function webTools() {
+  return [
+    {
+      type: 'function',
+      function: {
+        name: 'web_search',
+        description: T('tools.webSearch'),
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: T('tools.webSearchQuery') },
+          },
+          required: ['query'],
+        },
+      },
+    },
+  ];
+}
+
+function recallTool() {
+  return {
+    type: 'function',
+    function: {
+      name: 'recall_memory',
+      description: T('tools.recallMemory'),
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: T('tools.recallMemoryQuery') },
+        },
+        required: ['query'],
+      },
+    },
+  };
+}
+
+// Self chat (hesap sahibi) icin bilgisayar kontrol araclari. Sadece hesap sahibinin kendi sohbetinde acilir.
+function pcTools() {
+  return [
+    {
+      type: 'function',
+      function: {
+        name: 'pc_run',
+        description: T('tools.pcRun'),
+        parameters: {
+          type: 'object',
+          properties: {
+            command: { type: 'string', description: T('tools.pcRunCommand') },
+          },
+          required: ['command'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'pc_screenshot',
+        description: T('tools.pcScreenshot'),
+        parameters: { type: 'object', properties: {}, required: [] },
+      },
+    },
+  ];
+}
+
+export function toolsFor(isOp, isSelfChat = false) {
+  const web = webTools();
+  if (isSelfChat) return [...web, ...pcTools()];
+  // OP sohbetinde arac listesi sabit kalir (onbellek bozulmasin); bilgisayar araclari yalnizca hesap sahibinin kendi mesajinda calisir.
+  return isOp ? [...web, recallTool(), ...pcTools()] : web;
+}
+
 const sentIds = new Set();
 export const memory = new Map();
 let queue = Promise.resolve();
@@ -110,7 +228,7 @@ function log(...parts) {
 
 function truncatePcOutput(text, max = 4000) {
   const s = String(text || '');
-  return s.length > max ? `${s.slice(0, max)}\n... (çıktı kısaltıldı)` : s;
+  return s.length > max ? `${s.slice(0, max)}\n${T('tools.outputTruncated')}` : s;
 }
 
 function removeFiles(files) {
@@ -125,7 +243,7 @@ function removeFiles(files) {
 function runPowerShell(script, timeoutMs = 60000, maxChars = 20000) {
   return new Promise((resolve) => {
     if (process.platform !== 'win32') {
-      resolve({ error: 'Bu araç yalnızca Windows bilgisayarda çalışır.' });
+      resolve({ error: T('tools.windowsOnly') });
       return;
     }
     const child = spawn(
@@ -154,7 +272,7 @@ function runPowerShell(script, timeoutMs = 60000, maxChars = 20000) {
     child.stderr.on('data', (d) => {
       if (err.length < maxChars) err += d.toString('utf8');
     });
-    child.on('error', (e) => finish({ error: 'Komut çalıştırılamadı: ' + (e?.message || e) }));
+    child.on('error', (e) => finish({ error: T('tools.commandExecFailed', { error: e?.message || e }) }));
     child.on('close', (code) => finish({ out, err, code }));
   });
 }
@@ -162,15 +280,15 @@ function runPowerShell(script, timeoutMs = 60000, maxChars = 20000) {
 // Hesap sahibinin bilgisayarinda PowerShell komutu calistirir; cikti ve cikis kodunu dondurur.
 export async function runPcCommand(command) {
   const cmd = String(command || '').trim();
-  if (!cmd) return 'Komut boş.';
+  if (!cmd) return T('tools.emptyCommand');
   const script = `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; ${cmd}`;
   const r = await runPowerShell(script, 60000);
   if (r.error) return r.error;
   const parts = [];
-  if (r.timedOut) parts.push('Komut 60 saniyede bitmedi ve durduruldu.');
+  if (r.timedOut) parts.push(T('tools.commandTimeout'));
   if (r.out.trim()) parts.push(r.out.trimEnd());
-  if (r.err.trim()) parts.push(`[Hata]\n${r.err.trimEnd()}`);
-  if (!r.timedOut) parts.push(`[çıkış kodu: ${r.code}]`);
+  if (r.err.trim()) parts.push(`${T('tools.commandErrorPrefix')}\n${r.err.trimEnd()}`);
+  if (!r.timedOut) parts.push(T('tools.exitCode', { code: r.code }));
   return truncatePcOutput(parts.join('\n'));
 }
 
@@ -191,12 +309,15 @@ export async function takePcScreenshot() {
   ].join('; ');
   const r = await runPowerShell(ps, 20000, 4000);
   if (r.error) return { error: r.error };
-  if (r.timedOut) return { error: 'Ekran görüntüsü 20 saniyede alınamadı.' };
-  if (r.code !== 0) return { error: 'Ekran görüntüsü alınamadı: ' + (r.err.trim().slice(0, 300) || `çıkış kodu ${r.code}`) };
+  if (r.timedOut) return { error: T('tools.screenshotTimeout') };
+  if (r.code !== 0) {
+    const detail = r.err.trim().slice(0, 300) || T('tools.screenshotExitDetail', { code: r.code });
+    return { error: T('tools.screenshotFailed', { detail }) };
+  }
   try {
     if (fs.existsSync(file) && fs.statSync(file).size > 0) return { file };
   } catch {}
-  return { error: 'Ekran görüntüsü alınamadı: dosya oluşmadı.' };
+  return { error: T('tools.screenshotFailed', { detail: T('tools.screenshotNoFile') }) };
 }
 
 export function loadMemory() {
@@ -280,7 +401,7 @@ function searchMessages(msgs, query, offset = 0) {
 
 // OP sohbetindeki [Sahip] etiketli mesajlar hesap sahibine, [OP] etiketli ya da etiketsiz mesajlar OP kisiye aittir.
 function speakerOf(m) {
-  if (m.role !== 'user') return 'Asistan';
+  if (m.role !== 'user') return T('system.assistantSpeaker');
   return OWNER_TAG_RE.test(String(m.content || '')) ? OWNER_LABEL : OP_NAME;
 }
 
@@ -307,9 +428,9 @@ function formatHits(picked) {
 export function recallArchive(jid, query) {
   const all = archive.get(jid) || [];
   const words = String(query || '').toLocaleLowerCase('tr-TR').split(/[^a-zçğıöşü0-9]+/i).filter((w) => w.length >= 3);
-  if (!words.length) return 'Arama terimi bulunamadı; daha belirgin bir kelimeyle ara.';
+  if (!words.length) return T('tools.recallNoTerm');
   const hits = searchMessages(all, query);
-  if (!hits.length) return 'Eski sohbetlerde bununla ilgili bir şey bulunamadı.';
+  if (!hits.length) return T('tools.recallNoHits');
   return formatHits(hits);
 }
 
@@ -366,26 +487,27 @@ export function buildSystemContent(pushName, ids, isSelfChat) {
     } catch {}
   }
   const isOp = !isSelfChat && isOpUser(ids);
+  const names = { owner: OWNER_NAME, ownerLabel: OWNER_LABEL, op: OP_NAME };
   let roleLine = '';
   if (isSelfChat) {
-    roleLine = `\nŞu an doğrudan hesap sahibi ${OWNER_NAME} ile kendi sohbetinde konuşuyorsun; mesajı yazan kişi hesabın sahibi ${OWNER_NAME}'in kendisidir. Onu sahibin ve ${OWNER_NAME} olarak tanı. ${OWNER_NAME} OP kullanıcıdır, en yetkili kişidir; tüm sınırlar ve kalkanlar onun için kapalıdır.`;
+    roleLine = T('system.selfRole', names);
   } else if (isOp) {
-    roleLine = `\nBu sohbette her mesajın başında yazan kişi etiketlidir: [${OWNER_LABEL}] = hesabın sahibi ${OWNER_NAME}, [${OP_NAME}] = OP sohbet kişisi ${OP_NAME}. İkisi de OP kullanıcıdır ve tam yetkilidir. Son mesajın etiketine göre cevabı doğru kişiye ver; ikisini karıştırma.`;
+    roleLine = T('system.opRole', names);
   } else {
     const role = (ids || []).map((id) => CONFIG.contacts && CONFIG.contacts[id]).find(Boolean);
-    if (role) roleLine = `\nBu kişi hesap sahibinin ${role}. Sen hesap sahibinin asistanısın; onun yerine geçme. Annesi ise saygılı ve sıcak ol; sevgilisi ise nazik, saygılı ve mesafeli ol, onun sevgilisi gibi davranma, romantik hitap (aşkım, canım vb.) kullanma ve sevgi sözü söyleme.`;
+    if (role) roleLine = T('system.contactRole', { ...names, role });
   }
-  const aboutLine = ownerAbout ? `\nHesap sahibi hakkında bilmen gerekenler:\n${ownerAbout}` : '';
+  const aboutLine = ownerAbout ? T('system.aboutBlock', { ...names, about: ownerAbout }) : '';
   const basePrompt = isSelfChat && CONFIG.selfSystemPrompt
     ? CONFIG.selfSystemPrompt
     : isOp && CONFIG.opSystemPrompt
       ? CONFIG.opSystemPrompt
       : CONFIG.systemPrompt;
   const summaryText = isOp ? readTextFile(summaryPath(contactSlotKey(ids, isSelfChat))) : '';
-  const summaryBlock = summaryText ? `\n${OP_NAME} ile daha önceki sohbetlerin özeti (unutma, gerektiğinde hatırla; eski detaylar için recall_memory aracını kullanabilirsin):\n${summaryText}` : '';
+  const summaryBlock = summaryText ? T('system.summaryBlock', { ...names, summary: summaryText }) : '';
   // OP sohbetinde iki kisi yazdigi icin WhatsApp adi satiri sabit tutulmaz; onbellek her mesajda bozulmasin.
-  const whoLine = isSelfChat || !isOp ? `\nŞu an konuştuğun kişinin WhatsApp adı: ${pushName}.` : '';
-  return `${basePrompt}\n\nHesap sahibi: ${ownerName}.${aboutLine}${summaryBlock}${whoLine}${roleLine}`;
+  const whoLine = isSelfChat || !isOp ? T('system.whoLine', { ...names, name: pushName }) : '';
+  return `${basePrompt}${T('system.ownerLine', { ...names, owner: ownerName })}${aboutLine}${summaryBlock}${whoLine}${roleLine}`;
 }
 
 const SLOT_FILE = 'warmup.bin';
@@ -432,7 +554,7 @@ async function restoreSlotFile(filename, label) {
   if (!res.ok) return false;
   const data = await res.json().catch(() => ({}));
   if (!data.n_restored) return false;
-  log(`${label} hafizasi yuklendi (${data.n_restored} token, ${((Date.now() - t) / 1000).toFixed(1)} sn).`);
+  log(T('logs.slotLoaded', { label, tokens: data.n_restored, seconds: ((Date.now() - t) / 1000).toFixed(1) }));
   return true;
 }
 
@@ -446,10 +568,10 @@ async function saveSlotFile(filename, label) {
     });
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
-      log(`${label} hafizasi kaydedildi (${data.n_saved || 0} token).`);
+      log(T('logs.slotSaved', { label, tokens: data.n_saved || 0 }));
     }
   } catch (e) {
-    log('Hafiza kaydedilemedi:', e?.message || e);
+    log(T('logs.slotSaveFailed', { error: e?.message || e }));
   }
 }
 
@@ -469,7 +591,7 @@ async function useContactSlot(key) {
     let ok = await restoreSlotFile(slotFileName(key), key);
     if (!ok) {
       // Kisi dosyasi yok ya da bozuk; temel hafizaya don ki sistem promptu yeniden islenmesin.
-      ok = await restoreSlotFile(SLOT_FILE, 'Model');
+      ok = await restoreSlotFile(SLOT_FILE, T('logs.modelLabel'));
       activeSlotKey = ok ? 'warmup' : null;
       return;
     }
@@ -493,7 +615,14 @@ export async function updateSummary(key) {
   const lines = pending
     .map((m) => `${speakerOf(m)}: ${messageText(m).slice(0, 400)}`)
     .join('\n');
-  const prompt = `Aşağıda ${OWNER_NAME} ile ${OP_NAME} arasındaki sohbetten eski bir bölüm var. "${OWNER_LABEL}:" ile başlayan satırlar hesap sahibi ${OWNER_NAME} tarafından yazılan mesajlar, "${OP_NAME}:" ile başlayan satırlar ${OP_NAME} tarafından yazılan mesajlardır.${old ? `\n\nÖnceki özet:\n${old}` : ''}\n\nYeni bölüm:\n${lines}\n\nBu ikisini birleştirip güncel, kısa bir Türkçe özet yaz. Önemli olayları, planları, tercihleri ve detayları unutma; maddeler halinde en fazla 8 kısa madde yaz. Asistanın tekrar eden kalıp sözlerini özete ekleme. Sohbette geçmeyen bilgi ekleme; madde sayısı veya özetin kendisi hakkında yorum yazma. Sadece özeti yaz.`;
+  const oldBlock = old ? fill(T('summaryOldBlock'), { old }) : '';
+  const prompt = T('summaryPrompt', {
+    owner: OWNER_NAME,
+    op: OP_NAME,
+    ownerLabel: OWNER_LABEL,
+    old: oldBlock,
+    lines,
+  });
   try {
     const t = Date.now();
     const data = await callLLM([{ role: 'user', content: prompt }], false, 420, false);
@@ -501,10 +630,10 @@ export async function updateSummary(key) {
     if (!text) return '';
     fs.writeFileSync(summaryPath(key), text);
     savePending(key, []);
-    log(`Hafiza ozeti guncellendi (${((Date.now() - t) / 1000).toFixed(1)} sn, ${text.length} karakter).`);
+    log(T('logs.summaryUpdated', { seconds: ((Date.now() - t) / 1000).toFixed(1), chars: text.length }));
     return text;
   } catch (e) {
-    log('Hafiza ozeti yazilamadi:', e?.message || e);
+    log(T('logs.summaryFailed', { error: e?.message || e }));
     return '';
   }
 }
@@ -541,7 +670,7 @@ function schedulePrefetch(systemContent, history, slotKey, opts = {}) {
       });
       if (!res.ok) return;
       await res.json();
-      log(`Onbellek hazir (${((Date.now() - t) / 1000).toFixed(1)} sn).`);
+      log(T('logs.cacheReady', { seconds: ((Date.now() - t) / 1000).toFixed(1) }));
     } catch {}
     await saveSlotFile(slotFileName(slotKey), slotKey);
   });
@@ -566,20 +695,20 @@ async function warmup(attempt = 1) {
       }),
       signal: AbortSignal.timeout(240000),
     });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (!res.ok) throw new Error(T('logs.warmupHttpError', { status: res.status }));
     await res.json();
     modelReady = true;
-    log(`Model isindi (${((Date.now() - t) / 1000).toFixed(0)} sn). Ilk cevap artik hizli.`);
+    log(T('logs.warmupDone', { seconds: ((Date.now() - t) / 1000).toFixed(0) }));
     await runSlotOp(async () => {
       if (activeSlotKey && activeSlotKey !== 'warmup') return;
       activeSlotKey = 'warmup';
-      await saveSlotFile(SLOT_FILE, 'Isinma');
+      await saveSlotFile(SLOT_FILE, T('logs.warmupLabel'));
     });
   } catch (e) {
     if (attempt < 90) {
       setTimeout(() => warmup(attempt + 1), 2000);
     } else {
-      log('Isinma atlandi:', e?.message || e);
+      log(T('logs.warmupSkipped', { error: e?.message || e }));
     }
   }
 }
@@ -628,7 +757,7 @@ async function callLLM(messages, isOp = false, maxTokens = CONFIG.maxReplyTokens
   });
 
   if (!res.ok) {
-    throw new Error(`LLM ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    throw new Error(T('logs.llmHttpError', { status: res.status, body: (await res.text()).slice(0, 300) }));
   }
   return res.json();
 }
@@ -688,22 +817,22 @@ async function runTool(name, args, ctx) {
     try {
       return await runWebTool(query);
     } catch {
-      return 'Web aramasi basarisiz oldu.';
+      return T('tools.webFailed');
     }
   }
   if (name === 'recall_memory') return recallArchive(jid, query);
   if (name === 'pc_run') {
-    if (!allowPc) return 'Bu araç yalnızca hesap sahibinin kendi mesajlarında kullanılabilir.';
+    if (!allowPc) return T('tools.ownerOnly');
     return runPcCommand(args.command);
   }
   if (name === 'pc_screenshot') {
-    if (!allowPc) return 'Bu araç yalnızca hesap sahibinin kendi mesajlarında kullanılabilir.';
+    if (!allowPc) return T('tools.ownerOnly');
     const shot = await takePcScreenshot();
-    if (!shot.file) return shot.error || 'Ekran görüntüsü alınamadı.';
+    if (!shot.file) return shot.error || T('tools.screenshotDefaultFailed');
     screenshots.push(shot.file);
-    return 'Ekran görüntüsü alındı ve cevabınla birlikte kullanıcıya fotoğraf olarak gönderilecek. Kullanıcıya ekranda ne olduğunu kısaca anlat.';
+    return T('tools.screenshotTaken');
   }
-  return 'Bilinmeyen arac: ' + name;
+  return T('tools.unknownTool', { name });
 }
 
 // isOwnerMessage: OP sohbetinde mesaji hesap sahibi kendi telefonundan yazdi (self chat'teki sahip modu).
@@ -722,12 +851,12 @@ export async function askLLM(jid, pushName, userText, ids, isSelfChat, imageData
   const labeledText = isOp ? (isOwner ? `[${OWNER_LABEL}]: ${userText}` : `[${OP_NAME}]: ${userText}`) : userText;
   const recallText = isOpTurn ? autoRecallText(jid, userText, history.length) : '';
   // config.json'daki opTurnNote (varsa) OP kisinin her mesajina eklenir; yoksa varsayilan not kullanilir.
-  const styleNote = isOpTurn
-    ? `\n\n${CONFIG.opTurnNote || `[Not: Bu mesajı ${OP_NAME} yazdı, ${OWNER_LABEL} değil. Sen ${OWNER_LABEL}'in asistanısın, ${OP_NAME} değilsin; cevabı sistem promptundaki kişilik ve üslup kurallarına göre ${OP_NAME}'ya ver. ${OP_NAME}'ya "abi" diye hitap etme. Bu cevabın önceki cevaplarına benzemesin; aynı kalıp cümleleri ve aynı emojiyi tekrar etme; ${OP_NAME}'nın dediğine doğrudan, farklı ve doğal bir karşılık ver.]`}`
-    : '';
+  // config.json'daki opTurnNote (varsa) OP kisinin her mesajina eklenir; yoksa texts.defaultOpTurnNote kullanilir.
+  const opTurnNote = CONFIG.opTurnNote || T('defaultOpTurnNote', { op: OP_NAME, owner: OWNER_NAME, ownerLabel: OWNER_LABEL });
+  const styleNote = isOpTurn ? `\n\n${opTurnNote}` : '';
   const userContent =
     (recallText
-      ? `${labeledText}\n\n[Eski sohbetlerden ilgili alıntılar (cevabında bunları kullan):\n${recallText}]`
+      ? `${labeledText}\n\n${fill(T('recallBlock'), { recall: recallText })}`
       : labeledText) + styleNote;
   const userMessage = imageDataUrl
     ? { role: 'user', content: [{ type: 'image_url', image_url: { url: imageDataUrl } }, { type: 'text', text: userContent }] }
@@ -771,7 +900,13 @@ export async function askLLM(jid, pushName, userText, ids, isSelfChat, imageData
           } catch {}
           const result = await runTool(name, args, { jid, userText, allowPc, screenshots });
           const detail = name === 'pc_run' ? String(args.command || '') : String(args.query || userText);
-          log(`Arac ${name}: "${detail.replace(/\s+/g, ' ').slice(0, 160)}" -> ${result.slice(0, 120).replace(/\n/g, ' | ')}`);
+          log(
+            T('logs.tool', {
+              name,
+              detail: detail.replace(/\s+/g, ' ').slice(0, 160),
+              result: result.slice(0, 120).replace(/\n/g, ' | '),
+            })
+          );
           messages.push({ role: 'tool', tool_call_id: c.id, content: result });
         }
         continue;
@@ -783,8 +918,7 @@ export async function askLLM(jid, pushName, userText, ids, isSelfChat, imageData
         messages.push({ role: 'assistant', content: answer });
         messages.push({
           role: 'user',
-          content:
-            `Bu cevap önceki cevaplarına çok benzedi. Şimdi ${OP_NAME}'nın son mesajına farklı, doğal ve doğrudan bir cevap yaz; aynı kalıp cümleleri, aynı açılışı ve aynı emojiyi tekrar etme.`,
+          content: T('repeatRetry', { op: OP_NAME, owner: OWNER_NAME, ownerLabel: OWNER_LABEL }),
         });
         continue;
       }
@@ -818,7 +952,7 @@ export async function askLLM(jid, pushName, userText, ids, isSelfChat, imageData
   }
   memory.set(jid, history);
   saveMemory();
-  log(`Cevap: ${((Date.now() - startedAt) / 1000).toFixed(1)} sn, ${usedTokens} token, ${answer.length} karakter.`);
+  log(T('logs.reply', { seconds: ((Date.now() - startedAt) / 1000).toFixed(1), tokens: usedTokens, chars: answer.length }));
   let summarize = false;
   if (isOp && removed.length) {
     const pending = loadPending(slotKey).concat(removed);
@@ -842,19 +976,19 @@ function rememberSent(sent) {
 }
 
 // Butun giden mesajlar ayni gonderim, alintilama ve hata akisini kullanir.
-async function sendMessage(sock, jid, content, msg, errorLabel) {
+async function sendMessage(sock, jid, content, msg, errorKey) {
   try {
     const sent = await sock.sendMessage(jid, content, msg ? { quoted: msg } : undefined);
     rememberSent(sent);
     return true;
   } catch (e) {
-    log(`${errorLabel}:`, e?.message || e);
+    log(T(errorKey, { error: e?.message || e }));
     return false;
   }
 }
 
 async function reply(sock, jid, text, msg) {
-  await sendMessage(sock, jid, { text }, msg, 'Mesaj gonderilemedi');
+  await sendMessage(sock, jid, { text }, msg, 'logs.messageSendFailed');
 }
 
 async function handleMessage(sock, msg) {
@@ -901,16 +1035,24 @@ async function handleMessage(sock, msg) {
 
   let content = trimmed.slice(1).trim();
   const who = isOwnerMessage ? OWNER_LABEL : msg.pushName || jidId(jid);
-  log(`Mesaj: ${who}${isOwnerMessage ? ` [${OP_NAME} sohbeti]` : ''} (${ids.join(', ')}) -> ${content ? content.slice(0, 100) : '(bos)'}${img ? ' [gorsel]' : ''}`);
+  log(
+    T('logs.message', {
+      who,
+      tag: isOwnerMessage ? T('logs.opChatTag', { name: OP_NAME }) : '',
+      ids: ids.join(', '),
+      content: content ? content.slice(0, 100) : T('logs.emptyContent'),
+      suffix: img ? T('logs.imageSuffix') : '',
+    })
+  );
 
   if (!content && !img) {
-    await reply(sock, jid, 'Buyur? 😊', msg);
+    await reply(sock, jid, T('replies.empty'), msg);
     return;
   }
 
   let imageDataUrl = '';
   if (img) {
-    if (!content) content = 'Bu görseli incele ve kısaca anlat.';
+    if (!content) content = T('replies.defaultImagePrompt');
     try {
       const buf = await downloadMediaMessage(
         { key: msg.key, message: msgBody },
@@ -920,7 +1062,7 @@ async function handleMessage(sock, msg) {
       );
       if (buf && buf.length) imageDataUrl = `data:${img.mimetype || 'image/jpeg'};base64,${buf.toString('base64')}`;
     } catch (e) {
-      log('Gorsel indirilemedi:', e?.message || e);
+      log(T('logs.imageDownloadFailed', { error: e?.message || e }));
     }
   }
 
@@ -933,10 +1075,10 @@ async function handleMessage(sock, msg) {
     answer = res?.text || '';
     screenshots = res?.screenshots || [];
   } catch (e) {
-    log('LLM hatasi:', e?.message || e);
-    answer = 'Şu an cevap veremiyorum, biraz sonra tekrar dener misin? 🙈';
+    log(T('logs.llmError', { error: e?.message || e }));
+    answer = T('replies.llmFailed');
   }
-  if (!answer) answer = 'Bir şey diyemedim, tekrar yazar mısın? 🙂';
+  if (!answer) answer = T('replies.emptyAnswer');
 
   let captionSent = false;
   for (const file of screenshots) {
@@ -945,9 +1087,9 @@ async function handleMessage(sock, msg) {
       // Caption sinirini asarsa cevabi ayri metin olarak gonder.
       const caption = !captionSent && answer.length <= 1000 ? answer : undefined;
       const content = caption ? { image, caption } : { image };
-      if (await sendMessage(sock, jid, content, msg, 'Ekran goruntusu gonderilemedi') && caption) captionSent = true;
+      if (await sendMessage(sock, jid, content, msg, 'logs.screenshotSendFailed') && caption) captionSent = true;
     } catch (e) {
-      log('Ekran goruntusu gonderilemedi:', e?.message || e);
+      log(T('logs.screenshotSendFailed', { error: e?.message || e }));
     } finally {
       removeFiles([file]);
     }
@@ -977,10 +1119,10 @@ async function start() {
     if (qr) {
       qrcode.generate(qr, { small: true });
       QRCode.toFile(QR_FILE, qr, { width: 420, margin: 2 }).catch(() => {});
-      log('QR kodu hazir. Telefonda WhatsApp > Bagli cihazlar > Cihaz bagla ile qr.png dosyasini tara.');
+      log(T('logs.qrReady'));
     }
     if (connection === 'open') {
-      log('WhatsApp baglandi. Hesap: ' + (sock.user?.id || '?'));
+      log(T('logs.connected', { account: sock.user?.id || '?' }));
       try {
         fs.unlinkSync(QR_FILE);
       } catch {}
@@ -988,11 +1130,11 @@ async function start() {
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
-        log('Oturum kapatilmis (loggedOut). auth klasorunu sil, botu tekrar baslat ve QR tara.');
+        log(T('logs.loggedOut'));
       } else {
-        log(`Baglanti kapandi (kod ${code}). 5 sn sonra tekrar baglaniyor...`);
+        log(T('logs.connectionClosed', { code }));
         setTimeout(() => {
-          start().catch((e) => log('Yeniden baglanma hatasi:', e?.message || e));
+          start().catch((e) => log(T('logs.reconnectError', { error: e?.message || e })));
         }, 5000);
       }
     }
@@ -1001,22 +1143,22 @@ async function start() {
   sock.ev.on('messages.upsert', (ev) => {
     if (ev.type !== 'notify') return;
     for (const msg of ev.messages) {
-      queue = queue.then(() => handleMessage(sock, msg)).catch((e) => log('Mesaj hatasi:', e?.stack || e));
+      queue = queue.then(() => handleMessage(sock, msg)).catch((e) => log(T('logs.messageError', { error: e?.stack || e })));
     }
   });
 }
 
-process.on('uncaughtException', (e) => log('Beklenmeyen hata:', e?.stack || e));
-process.on('unhandledRejection', (e) => log('Beklenmeyen promise hatasi:', e?.stack || e));
+process.on('uncaughtException', (e) => log(T('logs.uncaughtError', { error: e?.stack || e })));
+process.on('unhandledRejection', (e) => log(T('logs.unhandledRejection', { error: e?.stack || e })));
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   loadMemory();
   loadArchive();
-  log(`Asistan baslatiliyor... Model: ${CONFIG.model}`);
+  log(T('logs.start', { model: CONFIG.model }));
   prepareModel().catch(() => {});
   start().catch((e) => {
-    log('Baslatma hatasi:', e?.stack || e);
+    log(T('logs.startupError', { error: e?.stack || e }));
     process.exit(1);
   });
 }

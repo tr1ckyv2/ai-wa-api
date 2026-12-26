@@ -73,7 +73,7 @@ npm install
 
 ### 3. Create your config
 
-Two example configs are included: `config.example.json` with Turkish prompts and `config.example.en.json` with English prompts. Pick one, copy it to `config.json`, and edit it:
+Two example configs are included: `config.example.json` with Turkish prompts and `config.example.en.json` with English prompts plus a full English `texts` block. Pick one, copy it to `config.json`, and edit it:
 
 ```bash
 copy config.example.json config.json
@@ -97,7 +97,8 @@ copy config.example.en.json config.json
 | `systemPrompt` | System prompt for normal contacts. |
 | `opSystemPrompt` | System prompt for the two-person OP chat. It explains who writes `[Owner]` and who writes `[Op]`. |
 | `selfSystemPrompt` | System prompt for the self chat (you talking to your assistant). |
-| `opTurnNote` | Optional note added to every OP contact message. Leave `""` to use the built-in default. Use it to set a persona or style for that contact. |
+| `opTurnNote` | Optional note added to every OP contact message. Leave `""` to use the built-in default (or `texts.defaultOpTurnNote`). Use it to set a persona or style for that contact. |
+| `texts` | Optional. Tool descriptions and tool result messages (`tools`), log lines (`logs`), fallback replies (`replies`), extra system prompt lines (`system`), `recallBlock`, summary prompt (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote` and `repeatRetry`. Keys you leave out use the Turkish defaults. `config.example.en.json` contains a full English `texts` object. |
 | `replyInGroups` | Set `true` to answer in groups (off by default). |
 | `replyToSelfChat` | Set `true` to answer your own `.` messages in the self chat. |
 | `maxHistoryMessages` | Recent messages kept for normal chats (default 8). |
@@ -203,7 +204,7 @@ All of these are ignored by `.gitignore`. Never commit `config.json`, `auth/` or
 
 ## Customization
 
-- **Language**: two example configs are included: `config.example.json` has Turkish prompts and `config.example.en.json` has English prompts. Both answer in the language of their prompts; the English config also sets an English `opTurnNote`. For other languages, edit the prompts in `config.json`. Tool descriptions in `index.js`, log lines, and the archive summary prompt are in Turkish; edit them if you need another language. The web search uses Turkish sources by default (`web.js`).
+- **Language**: all fixed texts of the bot can be changed from the `texts` object in `config.json`: tool descriptions and tool results (`tools`), log lines (`logs`), fallback replies (`replies`), extra system prompt lines (`system`), `recallBlock`, the archive summary prompt (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote` and `repeatRetry`. Keys you leave out use the Turkish defaults. `config.example.en.json` includes a complete English `texts` object, so an English setup is in English everywhere; `config.example.json` uses the Turkish defaults. For other languages, edit the prompts and the `texts` object. The web search results and sources in `web.js` stay Turkish.
 - **Persona**: edit `systemPrompt`, `opSystemPrompt`, `selfSystemPrompt` and `opTurnNote`.
 - **Weather default location**: if a weather question has no city name, `web.js` uses Istanbul. Change `DEFAULT_PLACE` in `web.js`.
 - **Reply length**: change `maxReplyTokens`. The prompts also ask for short replies.

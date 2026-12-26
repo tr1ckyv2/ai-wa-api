@@ -73,7 +73,7 @@ npm install
 
 ### 3. Ayar dosyanı oluştur
 
-İki örnek ayar var: Türkçe promptlar için `config.example.json`, İngilizce promptlar için `config.example.en.json`. Birini seç, `config.json` olarak kopyala ve düzenle:
+İki örnek ayar var: Türkçe promptlar için `config.example.json`, İngilizce promptlar ve tam İngilizce `texts` bloğu için `config.example.en.json`. Birini seç, `config.json` olarak kopyala ve düzenle:
 
 ```bash
 copy config.example.json config.json
@@ -97,7 +97,8 @@ copy config.example.en.json config.json
 | `systemPrompt` | Normal kişiler için sistem promptu. |
 | `opSystemPrompt` | İki kişili OP sohbeti için sistem promptu. Kimin `[Sahip]`, kimin `[OP]` olarak yazdığını anlatır. |
 | `selfSystemPrompt` | Self chat için sistem promptu (sen asistanına yazıyorsun). |
-| `opTurnNote` | OP kişinin her mesajına eklenen isteğe bağlı not. Varsayılan not için `""` bırak. Bu kişi için kişilik veya üslup ayarlamakta kullanılır. |
+| `opTurnNote` | OP kişinin her mesajına eklenen isteğe bağlı not. Varsayılan not için `""` bırak (veya `texts.defaultOpTurnNote` yaz). Bu kişi için kişilik veya üslup ayarlamakta kullanılır. |
+| `texts` | İsteğe bağlı. Araç açıklamaları ve araç sonuç mesajları (`tools`), log satırları (`logs`), yedek cevaplar (`replies`), sistem promptuna eklenen satırlar (`system`), `recallBlock`, özet promptu (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote` ve `repeatRetry`. Yazılmayan anahtarlar Türkçe varsayılanları kullanır. `config.example.en.json` tam bir İngilizce `texts` nesnesi içerir. |
 | `replyInGroups` | Gruplarda cevap vermek için `true` yap (varsayılan kapalı). |
 | `replyToSelfChat` | Self chat'te kendi `.` mesajlarına cevap vermek için `true` kalsın. |
 | `maxHistoryMessages` | Normal sohbetlerde tutulan son mesaj sayısı (varsayılan 8). |
@@ -203,7 +204,7 @@ Bunların hepsi `.gitignore` ile dışarıda tutulur. `config.json`, `auth/` ve 
 
 ## Özelleştirme
 
-- **Dil**: iki örnek ayar var: `config.example.json` Türkçe promptlar, `config.example.en.json` İngilizce promptlar içerir. İkisi de promptlarının dilinde cevap verir; İngilizce ayar ayrıca İngilizce bir `opTurnNote` içerir. Başka bir dil için `config.json` içindeki promptları düzenle. `index.js` içindeki araç açıklamaları, log satırları ve arşiv özeti promptu Türkçedir; başka bir dil gerekiyorsa onları da düzenle. Web araması varsayılan olarak Türkçe kaynakları kullanır (`web.js`).
+- **Dil**: botun tüm sabit metinleri `config.json` içindeki `texts` nesnesinden değiştirilebilir: araç açıklamaları ve araç sonuçları (`tools`), log satırları (`logs`), yedek cevaplar (`replies`), sistem promptuna eklenen satırlar (`system`), `recallBlock`, arşiv özeti promptu (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote` ve `repeatRetry`. Yazılmayan anahtarlar Türkçe varsayılanları kullanır. `config.example.en.json` tam bir İngilizce `texts` nesnesi içerir; böylece İngilizce kurulumda her şey İngilizce olur, `config.example.json` ise Türkçe varsayılanları kullanır. Başka diller için promptları ve `texts` nesnesini düzenle. `web.js` içindeki web arama sonuçları ve kaynakları Türkçe kalır.
 - **Kişilik**: `systemPrompt`, `opSystemPrompt`, `selfSystemPrompt` ve `opTurnNote` alanlarını düzenle.
 - **Varsayılan hava durumu konumu**: şehir adı olmayan hava durumu sorusunda `web.js` İstanbul'u kullanır. `web.js` içindeki `DEFAULT_PLACE` değerini değiştir.
 - **Cevap uzunluğu**: `maxReplyTokens` değerini değiştir. Promptlar da kısa cevap ister.
