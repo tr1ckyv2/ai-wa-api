@@ -62,6 +62,7 @@ check(brokenLinks.length === 0, 'All local links and anchors resolve', `Broken l
 const documentedFiles = [
   'index.js',
   'web.js',
+  'admin.js',
   'setup.js',
   'doctor.js',
   'test/smoke.test.mjs',
@@ -132,7 +133,7 @@ if (cfgTr && cfgEn) {
   // Compare texts keys in config.example.en.json with DEFAULT_TEXTS in index.js.
   const tmpDir = fs.mkdtempSync(path.join(repoRoot, 'test', '.tmp-docs-'));
   try {
-    for (const file of ['index.js', 'web.js', 'package.json']) {
+    for (const file of ['index.js', 'web.js', 'admin.js', 'package.json']) {
       fs.copyFileSync(path.join(repoRoot, file), path.join(tmpDir, file));
     }
     fs.writeFileSync(

@@ -8,6 +8,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runWebTool } from './web.js';
+import { startAdminServer } from './admin.js';
 
 // Dusunme modu her istekte kapali gonderilir (model Gemma 4).
 const NO_THINK = { enable_thinking: false };
@@ -22,6 +23,19 @@ const OWNER_LABEL = String(OWNER_NAME).trim().split(/\s+/)[0] || 'Owner';
 const OP_NAME = CONFIG.opContactName || 'Contact';
 // Bilgisayar araclari (pc_run, pc_screenshot) varsayilan olarak kapalidir; config.json'da enablePcTools: true ise acilir.
 const PC_TOOLS_ENABLED = CONFIG.enablePcTools === true;
+// Yonetim arayuzu varsayilan olarak kapalidir; adminEnabled: true ve adminToken doluysa 127.0.0.1'de acilir.
+const ADMIN_ENABLED = CONFIG.adminEnabled === true;
+const ADMIN_PORT_VALUE = Number(CONFIG.adminPort);
+const ADMIN_PORT =
+  CONFIG.adminPort !== undefined &&
+  CONFIG.adminPort !== null &&
+  CONFIG.adminPort !== '' &&
+  Number.isInteger(ADMIN_PORT_VALUE) &&
+  ADMIN_PORT_VALUE >= 0 &&
+  ADMIN_PORT_VALUE <= 65535
+    ? ADMIN_PORT_VALUE
+    : 8787;
+const ADMIN_TOKEN = String(CONFIG.adminToken || '').trim();
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SPEAKER_TAG_RE = new RegExp(`^\\[(?:${escapeRe(OWNER_LABEL)}|${escapeRe(OP_NAME)})\\]:\\s*`, 'i');
 const OWNER_TAG_RE = new RegExp(`^\\[${escapeRe(OWNER_LABEL)}\\]:`, 'i');
@@ -105,6 +119,10 @@ export const DEFAULT_TEXTS = {
     uncaughtError: 'Beklenmeyen hata: {error}',
     unhandledRejection: 'Beklenmeyen promise hatasi: {error}',
     startupError: 'Baslatma hatasi: {error}',
+    adminReady: 'Yonetim arayuzu hazir: http://127.0.0.1:{port}',
+    adminNoToken: 'Yonetim arayuzu baslatilmadi: adminToken bos (config.json icinde doldur).',
+    adminError: 'Yonetim arayuzu baslatilamadi: {error}',
+    adminConfigSaved: 'Ayarlar yonetim arayuzunden kaydedildi. Degisiklikler yeniden baslatinca gecerli olur.',
   },
   replies: {
     empty: 'Buyur? 😊',
@@ -567,6 +585,9 @@ let modelReady = false;
 let prepareStarted = false;
 // Slot 0'daki KV hangi sohbete ait: 'warmup' | 'self' | kisi no | null (bilinmiyor).
 let activeSlotKey = null;
+// WhatsApp baglanti durumu; yonetim arayuzu durum sekmesinde gosterilir.
+let waConnected = false;
+let waAccount = '';
 export let slotChain = Promise.resolve();
 
 // Slot islemlerini sirayla calistirir.
@@ -1385,6 +1406,57 @@ export async function handleMessage(sock, msg) {
   enqueueChatJob({ ...job, type: img ? 'image' : 'text' });
 }
 
+function adminStatus() {
+  return {
+    whatsappConnected: waConnected,
+    whatsappAccount: waAccount,
+    model: CONFIG.model,
+    serverUrl: CONFIG.serverUrl,
+    modelReady,
+    activeSlot: activeSlotKey || '',
+    queuedMessages: queuedMessages(),
+    pcToolsEnabled: PC_TOOLS_ENABLED,
+    replyInGroups: CONFIG.replyInGroups === true,
+    memoryChats: memory.size,
+    archiveChats: archive.size,
+    uptimeSeconds: Math.floor(process.uptime()),
+  };
+}
+
+function adminChats() {
+  const ids = new Set([...memory.keys(), ...archive.keys()]);
+  return [...ids].sort().map((jid) => {
+    const recent = memory.get(jid) || [];
+    const all = archive.get(jid) || recent;
+    const last = all[all.length - 1];
+    return {
+      jid,
+      recent: recent.length,
+      archived: (archive.get(jid) || []).length,
+      lastRole: last?.role || '',
+      lastMessage: last ? String(last.content || '').replace(/\s+/g, ' ').slice(0, 120) : '',
+    };
+  });
+}
+
+// Yonetim arayuzunu baslatir; kapaliysa ya da token bossa sunucu acilmaz.
+export function startAdmin() {
+  if (!ADMIN_ENABLED) return null;
+  if (!ADMIN_TOKEN) {
+    log(T('logs.adminNoToken'));
+    return null;
+  }
+  return startAdminServer({
+    port: ADMIN_PORT,
+    token: ADMIN_TOKEN,
+    configPath: path.join(ROOT, 'config.json'),
+    logFile: path.join(ROOT, LOG_FILE),
+    getStatus: adminStatus,
+    getChats: adminChats,
+    onLog: (key, vars) => log(T(key, vars)),
+  });
+}
+
 async function start() {
   const now = Date.now();
   if (now - lastStart < 3000) return;
@@ -1409,12 +1481,15 @@ async function start() {
       log(T('logs.qrReady'));
     }
     if (connection === 'open') {
+      waConnected = true;
+      waAccount = sock.user?.id || '';
       log(T('logs.connected', { account: sock.user?.id || '?' }));
       try {
         fs.unlinkSync(QR_FILE);
       } catch {}
     }
     if (connection === 'close') {
+      waConnected = false;
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
         log(T('logs.loggedOut'));
@@ -1444,6 +1519,7 @@ if (isMain) {
   loadArchive();
   log(T('logs.start', { model: CONFIG.model }));
   for (const line of configNotices()) log(line);
+  startAdmin();
   prepareModel().catch(() => {});
   start().catch((e) => {
     log(T('logs.startupError', { error: e?.stack || e }));

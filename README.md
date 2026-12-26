@@ -24,6 +24,7 @@ The default prompts and tools are in Turkish; you can change the prompts and per
 - **KV cache reuse**: the bot saves and restores the llama.cpp slot state, so the system prompt and history are not re-processed on every message.
 - **Anti-repeat**: the bot checks its own recent replies and asks the model to rewrite repeated answers.
 - **Chat commands**: `.yardim`, `.durum` and `.hafiza sil` (owner only, asks for confirmation).
+- **Optional admin panel**: off by default. When enabled, it listens only on `127.0.0.1`, needs `adminToken`, and shows status, chats and logs and lets you edit `config.json`.
 - **Per-chat queues and merging**: every chat has its own queue, so a slow reply or a message burst in one chat does not block commands or message handling in other chats. Consecutive text messages in the same chat are merged into one reply after a short wait (`mergeDelayMs`, default 1500 ms). With one llama-server slot (`-np 1`), model replies are still generated one at a time. Each LLM request has a timeout (`llmTimeoutMs`, default 240000 ms); on timeout the bot sends the fallback reply and the queue keeps going.
 
 ## Requirements
@@ -110,6 +111,9 @@ copy config.example.en.json config.json
 | `maxReplyTokens` | Maximum tokens for a normal reply (default 120). OP owner turns can use 400 tokens and up to 8 tool rounds. |
 | `mergeDelayMs` | How long to wait (ms) to merge consecutive text messages from the same chat (default 1500). `0` turns the wait off. |
 | `llmTimeoutMs` | Timeout for one LLM request in ms (default 240000 = 4 minutes). On timeout the bot sends the fallback reply. |
+| `adminEnabled` | Set `true` to start the optional admin panel (off by default). It listens only on `127.0.0.1` and needs `adminToken`. |
+| `adminPort` | Port for the admin panel on `127.0.0.1` (default 8787). |
+| `adminToken` | Token for the admin panel. Use a long random value and keep it private. The panel does not start when this is empty. |
 
 When you change the owner name or `opContactName`, also update the tags in `opSystemPrompt` (`[OwnerName]` / `[OpName]`).
 The example config uses `Alex` and `Jordan`.
@@ -187,6 +191,29 @@ The doctor prints `OK`, `WARN` and `FAIL` lines and exits with code 1 when a che
 
 Use `node doctor.js --config <file>` to check another config file and `node doctor.js --model <path>` to check a model file directly.
 
+## Admin panel (optional)
+
+The admin panel is off by default. It is an optional local module (`admin.js`) that starts with the bot only when `adminEnabled` is `true` and `adminToken` is not empty. It listens only on `127.0.0.1`, and every API request needs the token.
+
+1. Generate a token, for example:
+
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
+   ```
+
+2. Add these fields to `config.json`:
+
+   ```json
+   "adminEnabled": true,
+   "adminPort": 8787,
+   "adminToken": "your-long-random-token"
+   ```
+
+3. Restart the bot. The log shows `texts.logs.adminReady` (default: `Yonetim arayuzu hazir: http://127.0.0.1:8787`).
+4. Open `http://127.0.0.1:8787` on the same computer and enter the token.
+
+The panel has **Status** (WhatsApp connection, model, queue, memory counts), **Chats** (recent/archive counts and last message, read-only), **Logs** (last lines of `bot.log`) and **Settings** (edit `config.json`; saving writes a backup to `config.json.bak`, then restart the bot to apply changes). The API uses `Authorization: Bearer <token>`; for example `curl -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:8787/api/status`. For remote access, use an SSH tunnel instead of exposing the port. If `adminEnabled` is `true` and `adminToken` is empty, the bot does not start the panel and writes `texts.logs.adminNoToken`.
+
 ## Chat commands
 
 The bot checks these commands before it calls the model. Commands are not added to the chat memory.
@@ -207,7 +234,7 @@ npm test
 npm run docs:check
 ```
 
-The smoke tests work in a temporary folder and check config loading, tool lists, OP chat tags, chat commands, message merging, per-chat queues and the LLM timeout. The documentation checks verify that `README.md` and `README.tr.md` have the same section and code block structure, that local links and anchors resolve, that every helper file is mentioned in both READMEs, that both example configs have the same top-level keys and all keys are documented, that the `texts` keys in `config.example.en.json` match the defaults in `index.js`, that the service and plist examples have their basic fields, and that the CI workflow runs both checks. GitHub Actions runs `npm ci`, `npm test` and `npm run docs:check` on every push and pull request (`.github/workflows/ci.yml`).
+The smoke tests work in a temporary folder and check config loading, tool lists, OP chat tags, chat commands, message merging, per-chat queues, the LLM timeout and the admin panel (token check, endpoints and config saving). The documentation checks verify that `README.md` and `README.tr.md` have the same section and code block structure, that local links and anchors resolve, that every helper file is mentioned in both READMEs, that both example configs have the same top-level keys and all keys are documented, that the `texts` keys in `config.example.en.json` match the defaults in `index.js`, that the service and plist examples have their basic fields, and that the CI workflow runs both checks. GitHub Actions runs `npm ci`, `npm test` and `npm run docs:check` on every push and pull request (`.github/workflows/ci.yml`).
 
 ## GPU setup (CUDA)
 
@@ -256,6 +283,7 @@ reply quoted to the original message (text and optional screenshot)
 | --- | --- |
 | `auth/` | WhatsApp login session. Keep it private. |
 | `config.json` | Your settings. Not in git. |
+| `config.json.bak` | Backup of the previous config (setup wizard and admin panel save). |
 | `memory.json` | Recent message history per chat. |
 | `arsiv.json` | Full message archive. |
 | `hafiza-ozet-*.txt` | Rolling summary for the OP chat. |
@@ -344,6 +372,7 @@ The log lines below are the default Turkish texts. If you changed `texts.logs` i
 
 - `pc_run` and `pc_screenshot` are off by default. They work only after you set `enablePcTools: true` in `config.json`, and only on the owner's own messages (self chat, or your own messages in the OP chat). `pc_run` runs PowerShell commands with your Windows user rights. Treat the owner's WhatsApp account and the `opIds` / `opChatIds` lists as full access to your computer.
 - Fill `allowedIds` with only people you trust. When `allowedIds` is empty, the bot answers `.` messages from everyone; the bot prints a warning at startup. It also warns at startup when `opIds` or `opChatIds` is empty.
+- The admin panel is off by default, listens only on `127.0.0.1` and needs `adminToken`. Keep the token private and do not expose the port to the network; use an SSH tunnel for remote access.
 - The `auth/` folder is a full WhatsApp login session. Do not share or commit it.
 - This bridge talks to your local model server, but it also fetches web search results from public services (Open-Meteo, Bing, Google News, Wikipedia).
 - WhatsApp automation with unofficial libraries can go against WhatsApp's terms. Use it responsibly and at your own risk.

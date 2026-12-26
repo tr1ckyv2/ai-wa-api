@@ -38,5 +38,8 @@
   "opSummaryBatch": 20,
   "maxReplyTokens": 120,
   "mergeDelayMs": 1500,
-  "llmTimeoutMs": 240000
+  "llmTimeoutMs": 240000,
+  "adminEnabled": false,
+  "adminPort": 8787,
+  "adminToken": ""
 }

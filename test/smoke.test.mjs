@@ -75,7 +75,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
 const tmpDir = fs.mkdtempSync(path.join(repoRoot, 'test', '.tmp-'));
 fs.mkdirSync(path.join(tmpDir, 'slots'), { recursive: true });
-for (const file of ['index.js', 'web.js', 'package.json']) {
+for (const file of ['index.js', 'web.js', 'admin.js', 'package.json']) {
   fs.copyFileSync(path.join(repoRoot, file), path.join(tmpDir, file));
 }
 
@@ -258,6 +258,122 @@ test('smoke tests with a fake LLM', async (t) => {
       sent.length = 0;
       await send(333, 'sonra');
       assert.ok(await waitFor(() => sentTo(333).some((item) => item.text === 'echo:sonra'), 1500));
+    });
+
+    await t.test('admin panel is off by default and needs a token', async () => {
+      fs.writeFileSync(configFile, JSON.stringify({ ...baseConfig, adminEnabled: true, adminToken: '' }));
+      const noToken = await importIndex(5);
+      assert.equal(noToken.startAdmin(), null);
+      assert.ok(fs.readFileSync(path.join(tmpDir, 'bot.log'), 'utf8').includes('adminToken bos'));
+
+      fs.writeFileSync(
+        configFile,
+        JSON.stringify({ ...baseConfig, adminEnabled: true, adminPort: 0, adminToken: 'test-admin-token' })
+      );
+      m = await importIndex(6);
+      const admin = m.startAdmin();
+      assert.ok(admin);
+      try {
+        const port = await admin.ready;
+        assert.ok(port > 0);
+        assert.equal(admin.server.address().address, '127.0.0.1');
+        assert.ok(fs.readFileSync(path.join(tmpDir, 'bot.log'), 'utf8').includes('Yonetim arayuzu hazir'));
+
+        const page = await fetch(`http://127.0.0.1:${port}/`);
+        assert.equal(page.status, 200);
+        assert.ok((await page.text()).includes('ai-wa-api admin'));
+
+        const noAuth = await fetch(`http://127.0.0.1:${port}/api/status`);
+        assert.equal(noAuth.status, 401);
+        const badAuth = await fetch(`http://127.0.0.1:${port}/api/status`, {
+          headers: { Authorization: 'Bearer wrong-token' },
+        });
+        assert.equal(badAuth.status, 401);
+
+        m.memory.set('222@s.whatsapp.net', [{ role: 'user', content: 'hi' }]);
+        const auth = { Authorization: 'Bearer test-admin-token' };
+        const goodAuth = await fetch(`http://127.0.0.1:${port}/api/status`, { headers: auth });
+        assert.equal(goodAuth.status, 200);
+        const status = await goodAuth.json();
+        assert.equal(status.status.model, 'fake-model');
+        assert.equal(status.status.serverUrl, baseConfig.serverUrl);
+        assert.equal(status.status.memoryChats, 1);
+
+        const chats = await (await fetch(`http://127.0.0.1:${port}/api/chats`, { headers: auth })).json();
+        assert.equal(chats.chats[0].jid, '222@s.whatsapp.net');
+        assert.equal(chats.chats[0].lastMessage, 'hi');
+      } finally {
+        await admin.stop();
+      }
+      fs.writeFileSync(configFile, JSON.stringify(baseConfig));
+      m = await importIndex(7);
+    });
+
+    await t.test('admin module endpoints, host check and config saving', async () => {
+      const { startAdminServer } = await import(`${pathToFileURL(path.join(tmpDir, 'admin.js')).href}?v=admin`);
+      const adminConfig = path.join(tmpDir, 'admin-config.json');
+      const adminLog = path.join(tmpDir, 'admin.log');
+      fs.writeFileSync(adminConfig, JSON.stringify({ ...baseConfig, adminToken: 'module-token' }, null, 2));
+      fs.writeFileSync(adminLog, 'line1\nline2\nline3\n');
+      const logs = [];
+      const admin = startAdminServer({
+        port: 0,
+        token: 'module-token',
+        configPath: adminConfig,
+        logFile: adminLog,
+        getStatus: () => ({ model: 'fake-model' }),
+        getChats: () => [{ jid: '222@s.whatsapp.net', recent: 2, archived: 4, lastRole: 'assistant', lastMessage: 'hi' }],
+        onLog: (key) => logs.push(key),
+      });
+      try {
+        const port = await admin.ready;
+        const base = `http://127.0.0.1:${port}`;
+        const auth = { Authorization: 'Bearer module-token' };
+
+        const chats = await (await fetch(`${base}/api/chats`, { headers: auth })).json();
+        assert.equal(chats.chats[0].jid, '222@s.whatsapp.net');
+        const logData = await (await fetch(`${base}/api/logs?lines=2`, { headers: auth })).json();
+        assert.deepEqual(logData.lines, ['line2', 'line3']);
+        const cfgData = await (await fetch(`${base}/api/config`, { headers: auth })).json();
+        assert.equal(cfgData.path, 'admin-config.json');
+        assert.equal(cfgData.config.model, 'fake-model');
+
+        const badJson = await fetch(`${base}/api/config`, { method: 'PUT', headers: auth, body: '{bad' });
+        assert.equal(badJson.status, 400);
+        const noTokenCfg = await fetch(`${base}/api/config`, {
+          method: 'PUT',
+          headers: auth,
+          body: JSON.stringify({ ...baseConfig, adminEnabled: true, adminToken: '' }),
+        });
+        assert.equal(noTokenCfg.status, 400);
+
+        const oldText = fs.readFileSync(adminConfig, 'utf8');
+        const saved = await fetch(`${base}/api/config`, {
+          method: 'PUT',
+          headers: { ...auth, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...baseConfig, adminToken: 'module-token', mergeDelayMs: 250 }),
+        });
+        assert.equal(saved.status, 200);
+        assert.equal((await saved.json()).restartRequired, true);
+        assert.equal(JSON.parse(fs.readFileSync(adminConfig, 'utf8')).mergeDelayMs, 250);
+        assert.equal(fs.readFileSync(`${adminConfig}.bak`, 'utf8'), oldText);
+        assert.ok(logs.includes('logs.adminConfigSaved'));
+
+        const wrongHost = await new Promise((resolve, reject) => {
+          const req = http.request(
+            { host: '127.0.0.1', port, path: '/api/status', method: 'GET', headers: { Host: 'evil.example' } },
+            (res) => {
+              res.resume();
+              res.on('end', () => resolve(res.statusCode));
+            }
+          );
+          req.on('error', reject);
+          req.end();
+        });
+        assert.equal(wrongHost, 403);
+      } finally {
+        await admin.stop();
+      }
     });
   } finally {
     server.closeAllConnections?.();

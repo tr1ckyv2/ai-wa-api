@@ -24,6 +24,7 @@ Varsayılan komutlar ve araçlar Türkçedir; kişiliği ve üslubu `config.json
 - **KV önbelleği**: bot llama.cpp slot durumunu kaydeder ve geri yükler; böylece sistem promptu ve geçmiş her mesajda baştan işlenmez.
 - **Tekrarı önleme**: bot son cevaplarını kontrol eder ve tekrarlanan cevabı bir kez daha yazdırır.
 - **Sohbet komutları**: `.yardim`, `.durum` ve `.hafiza sil` (yalnızca sahip, onay ister).
+- **İsteğe bağlı yönetim arayüzü**: varsayılan olarak kapalı. Açıldığında yalnızca `127.0.0.1` üzerinde dinler, `adminToken` ister; durum, sohbetler ve logları gösterir, `config.json` dosyasını düzenlemeye izin verir.
 - **Sohbet başına kuyruk ve birleştirme**: her sohbetin kendi kuyruğu vardır; bir sohbetteki yavaş cevap ya da mesaj yığılması diğer sohbetlerdeki komutları ve mesaj işlemeyi bekletmez. Aynı sohbete art arda gelen düz metin mesajları kısa bir beklemeden sonra tek cevapta birleştirilir (`mergeDelayMs`, varsayılan 1500 ms). llama-server tek slotla (`-np 1`) çalışırken model cevapları yine sırayla üretilir. Her LLM isteğinin bir zaman aşımı vardır (`llmTimeoutMs`, varsayılan 240000 ms); süre dolunca bot yedek cevabı gönderir ve kuyruk çalışmaya devam eder.
 
 ## Gereksinimler
@@ -110,6 +111,9 @@ copy config.example.en.json config.json
 | `maxReplyTokens` | Normal cevap için en fazla token (varsayılan 120). OP sohbetinde sahibin turları 400 token ve en fazla 8 araç turu kullanabilir. |
 | `mergeDelayMs` | Aynı sohbetten art arda gelen düz metin mesajlarını birleştirmek için beklenecek süre (ms, varsayılan 1500). `0` beklemesiz yapar. |
 | `llmTimeoutMs` | Bir LLM isteği için zaman aşımı (ms, varsayılan 240000 = 4 dakika). Süre dolunca bot yedek cevabı gönderir. |
+| `adminEnabled` | İsteğe bağlı yönetim arayüzünü başlatmak için `true` yap (varsayılan kapalı). Yalnızca `127.0.0.1` üzerinde dinler ve `adminToken` ister. |
+| `adminPort` | Yönetim arayüzünün `127.0.0.1` üzerindeki portu (varsayılan 8787). |
+| `adminToken` | Yönetim arayüzü tokenı. Uzun ve rastgele bir değer kullan, gizli tut. Boşsa arayüz başlamaz. |
 
 Hesap sahibinin adını veya `opContactName` değerini değiştirince `opSystemPrompt` içindeki etiketleri de güncelle (`[SahipAdi]` / `[OpAdi]`).
 Örnek ayar `Alex` ve `Jordan` isimlerini kullanır.
@@ -187,6 +191,29 @@ Tanılama `OK`, `WARN` ve `FAIL` satırları yazar; bir kontrol başarısızsa �
 
 Başka bir ayar dosyasını kontrol etmek için `node doctor.js --config <dosya>`, doğrudan bir model dosyasını kontrol etmek için `node doctor.js --model <yol>` kullan.
 
+## Yönetim arayüzü (opsiyonel)
+
+Yönetim arayüzü varsayılan olarak kapalıdır. İsteğe bağlı yerel bir modüldür (`admin.js`); botla yalnızca `adminEnabled` `true` ve `adminToken` boş değilse başlar. Sadece `127.0.0.1` üzerinde dinler; her API isteği token ister.
+
+1. Bir token üret, örneğin:
+
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
+   ```
+
+2. Bu alanları `config.json` dosyasına ekle:
+
+   ```json
+   "adminEnabled": true,
+   "adminPort": 8787,
+   "adminToken": "uzun-rastgele-token"
+   ```
+
+3. Botu yeniden başlat. Logda `texts.logs.adminReady` satırı görünür (varsayılan: `Yonetim arayuzu hazir: http://127.0.0.1:8787`).
+4. Aynı bilgisayarda `http://127.0.0.1:8787` adresini aç ve tokenı gir.
+
+Arayüzdeki sekmeler: **Status** (durum: WhatsApp bağlantısı, model, kuyruk, hafıza sayıları), **Chats** (sohbetler: son/arşiv mesaj sayıları ve son mesaj, salt okunur), **Logs** (loglar: `bot.log` son satırları) ve **Settings** (ayarlar: `config.json` düzenleme; kaydetmek `config.json.bak` yedeği yazar, değişiklikler için botu yeniden başlat). API tokenı `Authorization: Bearer <token>` başlığıyla ister; örneğin `curl -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:8787/api/status`. Uzaktan erişim için portu dışarı açma, SSH tüneli kullan. `adminEnabled` `true` ve `adminToken` boşsa bot arayüzü başlatmaz ve loga `texts.logs.adminNoToken` yazar.
+
 ## Sohbet komutları
 
 Bot bu komutları modele gitmeden önce kontrol eder. Komutlar sohbet hafızasına eklenmez.
@@ -207,7 +234,7 @@ npm test
 npm run docs:check
 ```
 
-Duman testleri geçici bir klasörde çalışır; ayar yüklemeyi, araç listelerini, OP sohbet etiketlerini, sohbet komutlarını, mesaj birleştirmeyi, sohbet başına kuyruğu ve LLM zaman aşımını kontrol eder. Belge kontrolleri `README.md` ve `README.tr.md` dosyalarının aynı bölüm ve kod bloğu yapısında olduğunu, yerel bağlantıların ve başlık çengellerinin çözüldüğünü, her yardımcı dosyanın iki README'de de anıldığını, iki örnek ayarın aynı üst düzey anahtarlara sahip olduğunu ve tüm anahtarların belgelendiğini, `config.example.en.json` içindeki `texts` anahtarlarının `index.js` varsayılanlarıyla eşleştiğini, servis ve plist örneklerinin temel alanlarını içerdiğini ve CI iş akışının iki kontrolü de çalıştırdığını doğrular. GitHub Actions her push ve pull request'te `npm ci`, `npm test` ve `npm run docs:check` çalıştırır (`.github/workflows/ci.yml`).
+Duman testleri geçici bir klasörde çalışır; ayar yüklemeyi, araç listelerini, OP sohbet etiketlerini, sohbet komutlarını, mesaj birleştirmeyi, sohbet başına kuyruğu, LLM zaman aşımını ve yönetim arayüzünü (token kontrolü, uç noktalar ve ayar kaydetme) kontrol eder. Belge kontrolleri `README.md` ve `README.tr.md` dosyalarının aynı bölüm ve kod bloğu yapısında olduğunu, yerel bağlantıların ve başlık çengellerinin çözüldüğünü, her yardımcı dosyanın iki README'de de anıldığını, iki örnek ayarın aynı üst düzey anahtarlara sahip olduğunu ve tüm anahtarların belgelendiğini, `config.example.en.json` içindeki `texts` anahtarlarının `index.js` varsayılanlarıyla eşleştiğini, servis ve plist örneklerinin temel alanlarını içerdiğini ve CI iş akışının iki kontrolü de çalıştırdığını doğrular. GitHub Actions her push ve pull request'te `npm ci`, `npm test` ve `npm run docs:check` çalıştırır (`.github/workflows/ci.yml`).
 
 ## GPU kurulumu (CUDA)
 
@@ -256,6 +283,7 @@ gelen mesajı alıntılayarak cevap (metin ve isteğe bağlı ekran görüntüs�
 | --- | --- |
 | `auth/` | WhatsApp oturumu. Gizli tut. |
 | `config.json` | Ayarların. Git'e girmez. |
+| `config.json.bak` | Önceki ayarın yedeği (kurulum sihirbazı ve yönetim arayüzü kaydı). |
 | `memory.json` | Her sohbet için son mesaj geçmişi. |
 | `arsiv.json` | Tam mesaj arşivi. |
 | `hafiza-ozet-*.txt` | OP sohbeti için dönen özet. |
@@ -344,6 +372,7 @@ Aşağıdaki log satırları varsayılan Türkçe metinlerdir. `config.json` iç
 
 - `pc_run` ve `pc_screenshot` varsayılan olarak kapalıdır. Yalnızca `config.json` içinde `enablePcTools: true` yaptıktan sonra ve yalnızca sahibin kendi mesajlarında çalışırlar (self chat veya OP sohbette kendi mesajların). `pc_run` PowerShell komutlarını senin Windows kullanıcı yetkilerinle çalıştırır. Sahibin WhatsApp hesabını ve `opIds` / `opChatIds` listelerini bilgisayarına tam erişim olarak düşün.
 - `allowedIds` listesini yalnızca güvendiğin kişilerle dolu tut. Liste boşsa bot herkesten gelen `.` mesajlarına cevap verir; başlangıçta uyarı yazar. `opIds` veya `opChatIds` boşsa da başlangıçta uyarı verir.
+- Yönetim arayüzü varsayılan olarak kapalıdır, yalnızca `127.0.0.1` üzerinde dinler ve `adminToken` ister. Tokenı gizli tut ve portu ağa açma; uzaktan erişim için SSH tüneli kullan.
 - `auth/` klasörü tam bir WhatsApp oturumudur. Paylaşma ve commit etme.
 - Bu köprü yerel model sunucunla konuşur ama web arama sonuçlarını herkese açık servislerden de çeker (Open-Meteo, Bing, Google News, Wikipedia).
 - WhatsApp'ı resmî olmayan kütüphanelerle otomatikleştirmek WhatsApp'ın şartlarına aykırı olabilir. Sorumlu kullan, risk sana aittir.
