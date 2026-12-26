@@ -109,6 +109,7 @@ copy config.example.en.json config.json
 
 Hesap sahibinin adını veya `opContactName` değerini değiştirince `opSystemPrompt` içindeki etiketleri de güncelle (`[SahipAdi]` / `[OpAdi]`).
 Örnek ayar `Alex` ve `Jordan` isimlerini kullanır.
+Kısa yol: `npm run setup` komutu `config.json` dosyasını soru-cevap sihirbazıyla oluşturur (bkz. [Kurulum sihirbazı ve tanılama](#kurulum-sihirbazı-ve-tanılama)).
 
 ### 4. WhatsApp sohbet ID'lerini bul
 
@@ -154,6 +155,31 @@ ya da `npm start` ya da Windows'ta `start-bot.cmd`. Windows'ta `start-bot-hidden
 - Görüntü modelini denemek için `.` ile başlayan açıklamayla bir fotoğraf gönder.
 - İzinli bir kişiden `.naber` yaz.
 - OP sohbetinde hem OP kişi hem de sen (kendi telefonundan) yazabilirsin. Bot son yazan kişiye cevap verir: `[Sahip]:` sahip modu (bilgisayar araçları açık), `[OP]:` OP kişi kişiliği (bilgisayar araçları kapalı) alır.
+
+## Kurulum sihirbazı ve tanılama
+
+`config.json` dosyasını kısa bir soru-cevap sihirbazıyla oluşturabilirsin:
+
+```bash
+npm run setup
+```
+
+Sihirbaz prompt dilini, model takma adını, llama-server adresini, slot klasörünü, senin adını, OP kişinin adını, telefon numarasını ve LID'sini, diğer izinli numaraları ve bilgisayar araçlarının açık olup olmayacağını sorar. Örnek ayarı cevaplarınla doldurur, promptlardaki sahip ve OP adlarını günceller ve yeni dosyayı yazmadan önce eski ayarı `config.json.bak` olarak saklar. Sihirbazdan sonra `config.json` içindeki promptlara göz at.
+
+Kurulumunu kontrol etmek için:
+
+```bash
+npm run doctor
+```
+
+Tanılama `OK`, `WARN` ve `FAIL` satırları yazar; bir kontrol başarısızsa çıkış kodu 1 olur. Kontroller:
+
+- Node.js sürümü ve kurulu bağımlılıklar.
+- `config.json`: geçerli JSON, zorunlu alanlar, promptlar, boş izin listeleri, `opIds` listesinin `allowedIds` içinde olması, `opChatIds` ve bilgisayar araçları durumu.
+- llama-server: `/health`, `/v1/models` içindeki model takma adı ve `/props` (veya `--model <yol>`) ile model dosyası yolu.
+- WhatsApp oturumu: `auth/creds.json` var mı, geçerli JSON mu ve eşleştirilmiş mi.
+
+Başka bir ayar dosyasını kontrol etmek için `node doctor.js --config <dosya>`, doğrudan bir model dosyasını kontrol etmek için `node doctor.js --model <yol>` kullan.
 
 ## GPU kurulumu (CUDA)
 

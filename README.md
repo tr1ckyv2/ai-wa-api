@@ -109,6 +109,7 @@ copy config.example.en.json config.json
 
 When you change the owner name or `opContactName`, also update the tags in `opSystemPrompt` (`[OwnerName]` / `[OpName]`).
 The example config uses `Alex` and `Jordan`.
+Shortcut: `npm run setup` creates `config.json` with a question-and-answer wizard (see [Setup wizard and doctor](#setup-wizard-and-doctor)).
 
 ### 4. Find WhatsApp chat IDs
 
@@ -154,6 +155,31 @@ On first start:
 - Send a photo with a caption starting with `.` to test the vision model.
 - From an allowed contact, send `.naber`.
 - In the OP chat, both the OP contact and you (from your own phone) can write. The bot answers the last writer: `[Owner]:` gets owner mode (with PC tools); `[Op]:` gets the OP contact persona without PC tools.
+
+## Setup wizard and doctor
+
+You can create `config.json` with a short question-and-answer wizard:
+
+```bash
+npm run setup
+```
+
+The wizard asks for the prompt language, model alias, llama-server URL, slot folder, your name, the OP contact name, the OP phone number and LID, other allowed numbers, and whether to enable PC tools. It fills the example config with your answers, updates the owner and OP names in the prompts, and saves the old config as `config.json.bak` before it writes a new one. Review the prompts in `config.json` after the wizard.
+
+To check your setup, run:
+
+```bash
+npm run doctor
+```
+
+The doctor prints `OK`, `WARN` and `FAIL` lines and exits with code 1 when a check fails. It checks:
+
+- Node.js version and installed dependencies.
+- `config.json`: valid JSON, required fields, prompts, empty allow lists, `opIds` inside `allowedIds`, `opChatIds`, and PC tool state.
+- llama-server: `/health`, the model alias in `/v1/models`, and the model file path from `/props` (or `--model <path>`).
+- WhatsApp session: `auth/creds.json` exists, is valid JSON and is paired.
+
+Use `node doctor.js --config <file>` to check another config file and `node doctor.js --model <path>` to check a model file directly.
 
 ## GPU setup (CUDA)
 
