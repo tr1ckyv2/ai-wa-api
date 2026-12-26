@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Example launchd agent for llama-server on macOS (managed separately from the bot).
+     1. Replace /Users/youruser with your home folder path and check the model paths.
+     2. Create the slot folder and install:
+        mkdir -p ~/LocalAI/llama.cpp/slot-cache
+        mkdir -p ~/Library/LaunchAgents
+        cp llama-server.plist ~/Library/LaunchAgents/
+        launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/llama-server.plist
+        launchctl enable gui/$(id -u)/llama-server
+     3. Stop and remove:
+        launchctl bootout gui/$(id -u)/llama-server
+        rm ~/Library/LaunchAgents/llama-server.plist
+     Output goes to /tmp/llama-server-launchd.out.log and /tmp/llama-server-launchd.err.log.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>llama-server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/youruser/LocalAI/llama.cpp/llama-server</string>
+    <string>-m</string>
+    <string>/Users/youruser/LocalAI/models/gemma-4-26B-A4B-it-uncensored-Q4_K_M.gguf</string>
+    <string>--mmproj</string>
+    <string>/Users/youruser/LocalAI/models/mmproj-gemma-4-26B-A4B-it-Q8_0.gguf</string>
+    <string>--alias</string>
+    <string>gemma4-26b</string>
+    <string>-t</string>
+    <string>6</string>
+    <string>-c</string>
+    <string>16384</string>
+    <string>-b</string>
+    <string>1024</string>
+    <string>-ub</string>
+    <string>512</string>
+    <string>-np</string>
+    <string>1</string>
+    <string>-fa</string>
+    <string>on</string>
+    <string>-ctk</string>
+    <string>q8_0</string>
+    <string>-ctv</string>
+    <string>q8_0</string>
+    <string>--jinja</string>
+    <string>--host</string>
+    <string>127.0.0.1</string>
+    <string>--port</string>
+    <string>8080</string>
+    <string>--slot-save-path</string>
+    <string>/Users/youruser/LocalAI/llama.cpp/slot-cache</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/youruser/LocalAI/llama.cpp</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/llama-server-launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/llama-server-launchd.err.log</string>
+</dict>
+</plist>

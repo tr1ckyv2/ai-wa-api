@@ -288,7 +288,7 @@ Bunların hepsi `.gitignore` ile dışarıda tutulur. `config.json`, `auth/` ve 
   journalctl -u ai-wa-api -f
   ```
 
-  `llama-server`'ı ayrıca başlat (örneğin `start-llama.sh` ile). systemd yalnızca Linux içindir; macOS'ta aşağıdaki `ai-wa-api.plist` dosyasını kullan.
+  `llama-server`'ı `start-llama.sh` ya da aşağıdaki `llama-server.service` ile ayrıca başlat. systemd birimleri yalnızca Linux içindir; macOS'ta aşağıdaki `ai-wa-api.plist` ve `llama-server.plist` dosyalarını kullan.
 - `ai-wa-api.plist`: macOS için örnek launchd ajanı. Botu girişte başlatır ve durduğunda yeniden başlatır. Önce Node.js yolunu (`which node`) ve `WorkingDirectory` alanını düzenle, sonra:
 
   ```bash
@@ -297,7 +297,25 @@ Bunların hepsi `.gitignore` ile dışarıda tutulur. `config.json`, `auth/` ve 
   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai-wa-api.plist
   ```
 
-  `llama-server`'ı ayrıca başlat. Ajanı durdurup kaldırmak için: `launchctl bootout gui/$(id -u)/ai-wa-api` ve plist dosyasını `~/Library/LaunchAgents/` klasöründen sil. Çıktılar `/tmp/ai-wa-api-launchd.out.log` ve `/tmp/ai-wa-api-launchd.err.log` dosyalarına yazılır.
+  `llama-server`'ı ayrıca başlat (`start-llama.sh` veya aşağıdaki `llama-server.plist`). Ajanı durdurup kaldırmak için: `launchctl bootout gui/$(id -u)/ai-wa-api` ve plist dosyasını `~/Library/LaunchAgents/` klasöründen sil. Çıktılar `/tmp/ai-wa-api-launchd.out.log` ve `/tmp/ai-wa-api-launchd.err.log` dosyalarına yazılır.
+- `llama-server.service`: llama-server için örnek systemd servisi. Bottan ayrı yönetilir. Önce `User`, `WorkingDirectory` ve `ExecStart` yollarını düzenle, slot klasörünü oluştur, sonra:
+
+  ```bash
+  sudo cp llama-server.service /etc/systemd/system/
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now llama-server
+  journalctl -u llama-server -f
+  ```
+
+  Botu ve sunucuyu ayrı kontrol et: `sudo systemctl status llama-server ai-wa-api` veya `sudo systemctl restart llama-server`.
+- `llama-server.plist`: macOS için llama-server launchd ajanı; bot ajanından ayrıdır. Önce yolları düzenle, slot klasörünü oluştur, sonra:
+
+  ```bash
+  cp llama-server.plist ~/Library/LaunchAgents/
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/llama-server.plist
+  ```
+
+  İki ajanı ayrı başlatıp durdur (`launchctl kickstart -k gui/$(id -u)/llama-server`, `launchctl bootout gui/$(id -u)/llama-server`). Çıktılar `/tmp/llama-server-launchd.out.log` ve `/tmp/llama-server-launchd.err.log` dosyalarına yazılır.
 
 ## Özelleştirme
 

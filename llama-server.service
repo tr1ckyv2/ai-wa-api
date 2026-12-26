@@ -1,0 +1,29 @@
+# Example systemd service for llama-server (managed separately from the bot).
+# 1. Edit User, WorkingDirectory and the ExecStart paths for your machine.
+# 2. Create the slot folder and install:
+#    mkdir -p /home/youruser/LocalAI/llama.cpp/slot-cache
+#    sudo cp llama-server.service /etc/systemd/system/
+#    sudo systemctl daemon-reload
+#    sudo systemctl enable --now llama-server
+#    journalctl -u llama-server -f
+# 3. The bot runs as a separate service (see ai-wa-api.service).
+[Unit]
+Description=llama.cpp server for ai-wa-api
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=youruser
+WorkingDirectory=/home/youruser/LocalAI/llama.cpp
+ExecStart=/home/youruser/LocalAI/llama.cpp/llama-server \
+  -m /home/youruser/LocalAI/models/gemma-4-26B-A4B-it-uncensored-Q4_K_M.gguf \
+  --mmproj /home/youruser/LocalAI/models/mmproj-gemma-4-26B-A4B-it-Q8_0.gguf \
+  --alias gemma4-26b -t 6 -c 16384 -b 1024 -ub 512 -np 1 -fa on \
+  -ctk q8_0 -ctv q8_0 --jinja --host 127.0.0.1 --port 8080 \
+  --slot-save-path /home/youruser/LocalAI/llama.cpp/slot-cache
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

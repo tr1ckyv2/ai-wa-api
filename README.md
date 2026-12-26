@@ -288,7 +288,7 @@ All of these are ignored by `.gitignore`. Never commit `config.json`, `auth/` or
   journalctl -u ai-wa-api -f
   ```
 
-  Start `llama-server` separately (for example with `start-llama.sh`). The systemd unit is Linux only; on macOS use `ai-wa-api.plist` below.
+  Start `llama-server` separately with `start-llama.sh` or `llama-server.service` below. The systemd units are Linux only; on macOS use `ai-wa-api.plist` and `llama-server.plist` below.
 - `ai-wa-api.plist`: example launchd agent for macOS. It starts the bot at login and restarts it when it stops. Edit the Node.js path (`which node`) and `WorkingDirectory` first, then:
 
   ```bash
@@ -297,7 +297,25 @@ All of these are ignored by `.gitignore`. Never commit `config.json`, `auth/` or
   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai-wa-api.plist
   ```
 
-  Start `llama-server` separately. To stop and remove the agent: `launchctl bootout gui/$(id -u)/ai-wa-api` and delete the plist from `~/Library/LaunchAgents/`. Output goes to `/tmp/ai-wa-api-launchd.out.log` and `/tmp/ai-wa-api-launchd.err.log`.
+  Start `llama-server` separately (`start-llama.sh` or `llama-server.plist` below). To stop and remove the agent: `launchctl bootout gui/$(id -u)/ai-wa-api` and delete the plist from `~/Library/LaunchAgents/`. Output goes to `/tmp/ai-wa-api-launchd.out.log` and `/tmp/ai-wa-api-launchd.err.log`.
+- `llama-server.service`: example systemd unit for llama-server. It is managed separately from the bot. Edit `User`, `WorkingDirectory` and `ExecStart` paths first, create the slot folder, then:
+
+  ```bash
+  sudo cp llama-server.service /etc/systemd/system/
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now llama-server
+  journalctl -u llama-server -f
+  ```
+
+  Control the bot and the server separately: `sudo systemctl status llama-server ai-wa-api` or `sudo systemctl restart llama-server`.
+- `llama-server.plist`: example launchd agent for llama-server on macOS, separate from the bot agent. Edit the paths first, create the slot folder, then:
+
+  ```bash
+  cp llama-server.plist ~/Library/LaunchAgents/
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/llama-server.plist
+  ```
+
+  Start and stop the two agents separately (`launchctl kickstart -k gui/$(id -u)/llama-server`, `launchctl bootout gui/$(id -u)/llama-server`). Output goes to `/tmp/llama-server-launchd.out.log` and `/tmp/llama-server-launchd.err.log`.
 
 ## Customization
 
