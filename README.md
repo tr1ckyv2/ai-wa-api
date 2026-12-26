@@ -149,8 +149,10 @@ On first start:
 
 1. A QR code is printed in the terminal and saved as `qr.png`.
 2. On your phone, open **WhatsApp → Linked devices → Link a device** and scan the QR code.
-3. The log shows `WhatsApp baglandi. Hesap: ...` when connected.
-4. The bot warms up the model at startup so the first reply is faster. This can take a while on CPU. Watch `bot.log` for `Model isindi`.
+3. The log shows the connected line (`texts.logs.connected`; default `WhatsApp baglandi. Hesap: ...`) when connected.
+4. The bot warms up the model at startup so the first reply is faster. This can take a while on CPU. Watch `bot.log` for the warm-up line (`texts.logs.warmupDone`; default `Model isindi`).
+
+Log texts come from `texts.logs` in `config.json` and use Turkish defaults. With `config.example.en.json` (or your own `texts`), these lines are in English or your own wording.
 
 ### 6. Test
 

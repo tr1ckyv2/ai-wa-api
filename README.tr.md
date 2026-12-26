@@ -149,8 +149,10 @@ ya da `npm start` ya da Windows'ta `start-bot.cmd`. Windows'ta `start-bot-hidden
 
 1. Terminalde bir QR kodu çıkar ve `qr.png` dosyasına kaydedilir.
 2. Telefonunda **WhatsApp → Bağlı cihazlar → Cihaz bağla** yolunu aç ve QR kodunu tara.
-3. Bağlanınca logda `WhatsApp baglandi. Hesap: ...` görünür.
-4. Bot açılışta modeli ısıtır; böylece ilk cevap daha hızlı gelir. CPU'da bu biraz sürebilir. `bot.log` içinde `Model isindi` satırına bak.
+3. Bağlanınca logda bağlantı satırı görünür (`texts.logs.connected`; varsayılan `WhatsApp baglandi. Hesap: ...`).
+4. Bot açılışta modeli ısıtır; böylece ilk cevap daha hızlı gelir. CPU'da bu biraz sürebilir. `bot.log` içinde ısınma satırına bak (`texts.logs.warmupDone`; varsayılan `Model isindi`).
+
+Log metinleri `config.json` içindeki `texts.logs` bölümünden gelir ve varsayılanları Türkçedir. `config.example.en.json` (ya da kendi `texts` ayarın) ile bu satırlar İngilizce veya senin yazdığın şekilde görünür.
 
 ### 6. Test et
 
