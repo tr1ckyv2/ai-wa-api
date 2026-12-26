@@ -1,0 +1,23 @@
+# Example systemd service for the bot.
+# 1. Edit User, WorkingDirectory and ExecStart (use the output of: which node).
+# 2. Start llama-server separately (for example with start-llama.sh).
+# 3. Install:
+#    sudo cp ai-wa-api.service /etc/systemd/system/
+#    sudo systemctl daemon-reload
+#    sudo systemctl enable --now ai-wa-api
+#    journalctl -u ai-wa-api -f
+[Unit]
+Description=WhatsApp AI assistant bridge (ai-wa-api)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=youruser
+WorkingDirectory=/home/youruser/ai-wa-api
+ExecStart=/usr/bin/node index.js
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

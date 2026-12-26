@@ -275,6 +275,21 @@ All of these are ignored by `.gitignore`. Never commit `config.json`, `auth/` or
 
 - `download-model.sh`: downloads a GGUF file in parallel parts (works in Git Bash or any bash on Windows, Linux, macOS).
 
+## Linux and macOS helpers
+
+- `start-llama.sh`: starts llama-server with the same CPU flags as the Windows script. It uses `~/LocalAI/llama.cpp` and `~/LocalAI/models` by default; override `LLAMA_DIR`, `MODEL`, `MMPROJ`, `SLOT_DIR`, `THREADS`, `PORT` or `ALIAS` with environment variables. Set `slotDir` in `config.json` to the same `SLOT_DIR`.
+- `start-bot.sh`: starts the bot (`./start-bot.sh`). Make both scripts executable once with `chmod +x start-bot.sh start-llama.sh`.
+- `ai-wa-api.service`: example systemd unit for running the bot in the background. Edit `User`, `WorkingDirectory` and `ExecStart` first, then:
+
+  ```bash
+  sudo cp ai-wa-api.service /etc/systemd/system/
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now ai-wa-api
+  journalctl -u ai-wa-api -f
+  ```
+
+  Start `llama-server` separately (for example with `start-llama.sh`). The systemd unit is Linux only; on macOS run `./start-bot.sh` in the background or use a `launchd` agent.
+
 ## Customization
 
 - **Language**: all fixed texts of the bot can be changed from the `texts` object in `config.json`: tool descriptions and tool results (`tools`), log lines (`logs`), fallback replies (`replies`), extra system prompt lines (`system`), `recallBlock`, the archive summary prompt (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote` and `repeatRetry`. Keys you leave out use the Turkish defaults. `config.example.en.json` includes a complete English `texts` object, so an English setup is in English everywhere; `config.example.json` uses the Turkish defaults. For other languages, edit the prompts and the `texts` object. The web search results and sources in `web.js` stay Turkish.

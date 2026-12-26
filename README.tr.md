@@ -275,6 +275,21 @@ Bunların hepsi `.gitignore` ile dışarıda tutulur. `config.json`, `auth/` ve 
 
 - `download-model.sh`: GGUF dosyasını paralel parçalarla indirir (Windows'ta Git Bash veya herhangi bir bash, Linux, macOS ile çalışır).
 
+## Linux ve macOS yardımcıları
+
+- `start-llama.sh`: llama-server'ı Windows betiğiyle aynı CPU ayarlarıyla başlatır. Varsayılan olarak `~/LocalAI/llama.cpp` ve `~/LocalAI/models` klasörlerini kullanır; `LLAMA_DIR`, `MODEL`, `MMPROJ`, `SLOT_DIR`, `THREADS`, `PORT` veya `ALIAS` ortam değişkenleriyle değiştirilebilir. `config.json` içindeki `slotDir` aynı `SLOT_DIR` olmalı.
+- `start-bot.sh`: botu başlatır (`./start-bot.sh`). İki betiği bir kez `chmod +x start-bot.sh start-llama.sh` ile çalıştırılabilir yap.
+- `ai-wa-api.service`: botu arka planda çalıştırmak için örnek systemd servisi. Önce `User`, `WorkingDirectory` ve `ExecStart` alanlarını düzenle, sonra:
+
+  ```bash
+  sudo cp ai-wa-api.service /etc/systemd/system/
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now ai-wa-api
+  journalctl -u ai-wa-api -f
+  ```
+
+  `llama-server`'ı ayrıca başlat (örneğin `start-llama.sh` ile). systemd yalnızca Linux içindir; macOS'ta `./start-bot.sh` komutunu arka planda çalıştır ya da bir `launchd` ajanı kullan.
+
 ## Özelleştirme
 
 - **Dil**: botun tüm sabit metinleri `config.json` içindeki `texts` nesnesinden değiştirilebilir: araç açıklamaları ve araç sonuçları (`tools`), log satırları (`logs`), yedek cevaplar (`replies`), sistem promptuna eklenen satırlar (`system`), `recallBlock`, arşiv özeti promptu (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote` ve `repeatRetry`. Yazılmayan anahtarlar Türkçe varsayılanları kullanır. `config.example.en.json` tam bir İngilizce `texts` nesnesi içerir; böylece İngilizce kurulumda her şey İngilizce olur, `config.example.json` ise Türkçe varsayılanları kullanır. Başka diller için promptları ve `texts` nesnesini düzenle. `web.js` içindeki web arama sonuçları ve kaynakları Türkçe kalır.
