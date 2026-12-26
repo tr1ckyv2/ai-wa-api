@@ -126,13 +126,13 @@ To find them:
 
 1. Put the phone number in `allowedIds` and `contacts`.
 2. Start the bot (next step) and send `.test` from the contact's phone.
-3. Look at `bot.log`. You will see a line like:
+3. Look at `bot.log`. You will see the message log line (`texts.logs.message`; the default Turkish text is shown):
 
    ```text
    Mesaj: Name (905551112233, 123456789012345) -> test
    ```
 
-   The first value is the phone number, the second is the LID if present.
+   The first value is the phone number, the second is the LID if present. With a custom or English `texts.logs.message`, the line uses that wording, but the ID values stay the same.
 4. For the OP chat, add both IDs to `opChatIds`. Add the phone number to `opIds` and `allowedIds`.
 
 Self chat needs no IDs. The bot detects it from your own account (`fromMe` messages in your own chat).

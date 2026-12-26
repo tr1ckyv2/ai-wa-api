@@ -126,13 +126,13 @@ Bulma adımları:
 
 1. Telefon numarasını `allowedIds` ve `contacts` listelerine ekle.
 2. Botu başlat (sonraki adım) ve o kişinin telefonundan `.test` gönder.
-3. `bot.log` dosyasına bak. Şuna benzer bir satır görürsün:
+3. `bot.log` dosyasına bak. Mesaj log satırını görürsün (`texts.logs.message`; varsayılan Türkçe metin aşağıda):
 
    ```text
    Mesaj: Name (905551112233, 123456789012345) -> test
    ```
 
-   İlk değer telefon numarası, ikinci değer varsa LID'dir.
+   İlk değer telefon numarası, ikinci değer varsa LID'dir. Özel ya da İngilizce `texts.logs.message` ile satır o şekilde yazılır; ID değerleri aynı kalır.
 4. OP sohbeti için iki ID'yi de `opChatIds` listesine ekle. Telefon numarasını `opIds` ve `allowedIds` listelerine de ekle.
 
 Self chat için ID gerekmez. Bot bunu kendi hesabından anlar (kendi sohbetindeki `fromMe` mesajları).
