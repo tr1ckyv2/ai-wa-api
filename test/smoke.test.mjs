@@ -448,6 +448,35 @@ test('smoke tests with a fake LLM', async (t) => {
         );
         assert.ok(notListening.output.includes('Start or restart the bot'), notListening.output);
         assert.ok(!notListening.output.includes('adminToken" is empty'), notListening.output);
+
+        const listeningToken = 'c'.repeat(32);
+        const { startAdminServer } = await import(`${pathToFileURL(path.join(tmpDir, 'admin.js')).href}?v=doctor`);
+        const listeningAdmin = startAdminServer({
+          port: 0,
+          token: listeningToken,
+          configPath: path.join(tmpDir, 'doctor-listening.json'),
+          logFile: path.join(tmpDir, 'doctor-listening.log'),
+          onLog: () => {},
+        });
+        try {
+          const listeningPort = await listeningAdmin.ready;
+          const listening = await runDoctor(
+            writeDoctorConfig('doctor-listening.json', {
+              adminEnabled: true,
+              adminPort: listeningPort,
+              adminToken: listeningToken,
+            })
+          );
+          assert.equal(listening.code, 0, listening.output);
+          assert.ok(listening.output.includes(`[OK]   adminPort: ${listeningPort}`), listening.output);
+          assert.ok(
+            listening.output.includes(`[OK]   Admin panel is listening on http://127.0.0.1:${listeningPort}`),
+            listening.output
+          );
+          assert.ok(!listening.output.includes('[FAIL]'), listening.output);
+        } finally {
+          await listeningAdmin.stop();
+        }
       } finally {
         fs.rmSync(path.join(tmpDir, 'node_modules'), { recursive: true, force: true });
       }
