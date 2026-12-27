@@ -300,6 +300,9 @@ test('smoke tests with a fake LLM', async (t) => {
         assert.ok(pageText.includes('ai-wa-api admin'));
         assert.ok(pageText.includes('Clear memory'));
         assert.ok(pageText.includes('Restart bot'));
+        assert.ok(pageText.includes('id="lang"'));
+        assert.ok(pageText.includes('<option value="en">English</option>'));
+        assert.ok(pageText.includes('<option value="tr">Türkçe</option>'));
 
         const noAuth = await fetch(`http://127.0.0.1:${port}/api/status`);
         assert.equal(noAuth.status, 401);

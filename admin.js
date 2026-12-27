@@ -110,7 +110,9 @@ const PAGE = `<!doctype html>
   pre { margin: 0; padding: 12px; background: #0f1720; color: #d7e2ee; border-radius: 8px; overflow: auto; max-height: 520px; font-size: 12px; line-height: 1.45; }
   textarea { width: 100%; min-height: 420px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; line-height: 1.45; padding: 12px; border-radius: 8px; border: 1px solid #b8c4d2; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-  .header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .header-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .lang-picker { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #5b6b7d; }
+  select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid #b8c4d2; background: #fff; color: #17212b; }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -119,61 +121,68 @@ const PAGE = `<!doctype html>
   <header>
     <h1>ai-wa-api admin</h1>
     <div class="header-actions">
-      <button id="restart" class="hidden danger" type="button">Restart bot</button>
-      <button id="logout" class="hidden" type="button">Log out</button>
+      <label class="lang-picker" for="lang">
+        <span data-i18n="language">Language</span>
+        <select id="lang" aria-label="Language">
+          <option value="en">English</option>
+          <option value="tr">Türkçe</option>
+        </select>
+      </label>
+      <button id="restart" class="hidden danger" type="button" data-i18n="restartButton">Restart bot</button>
+      <button id="logout" class="hidden" type="button" data-i18n="logout">Log out</button>
     </div>
   </header>
 
   <section id="login">
-    <h2>Log in</h2>
-    <p class="muted">Enter the <code>adminToken</code> value from <code>config.json</code>. The panel listens only on 127.0.0.1.</p>
+    <h2 data-i18n="loginTitle">Log in</h2>
+    <p class="muted" data-i18n-html="loginHint">Enter the <code>adminToken</code> value from <code>config.json</code>. The panel listens only on 127.0.0.1.</p>
     <form id="login-form">
-      <input id="token" type="password" placeholder="Admin token" autocomplete="current-password" required>
-      <button type="submit" class="primary">Log in</button>
+      <input id="token" type="password" placeholder="Admin token" data-i18n-placeholder="tokenPlaceholder" autocomplete="current-password" required>
+      <button type="submit" class="primary" data-i18n="loginButton">Log in</button>
     </form>
     <p id="login-error" class="error"></p>
   </section>
 
   <section id="panel" class="hidden">
     <nav id="tabs">
-      <button type="button" data-tab="status" class="active">Status</button>
-      <button type="button" data-tab="chats">Chats</button>
-      <button type="button" data-tab="logs">Logs</button>
-      <button type="button" data-tab="settings">Settings</button>
+      <button type="button" data-tab="status" class="active" data-i18n="tabStatus">Status</button>
+      <button type="button" data-tab="chats" data-i18n="tabChats">Chats</button>
+      <button type="button" data-tab="logs" data-i18n="tabLogs">Logs</button>
+      <button type="button" data-tab="settings" data-i18n="tabSettings">Settings</button>
     </nav>
     <p id="restart-status" class="muted"></p>
 
     <div id="view-status">
-      <h2>Status</h2>
+      <h2 data-i18n="statusTitle">Status</h2>
       <table><tbody id="status-body"></tbody></table>
       <p class="muted" id="status-note"></p>
     </div>
 
     <div id="view-chats" class="hidden">
-      <h2>Chats</h2>
-      <p class="muted">List from <code>memory.json</code> and <code>arsiv.json</code>. <strong>Clear memory</strong> deletes the chat's recent memory, archive, summary and cached slot after you confirm with a second click.</p>
+      <h2 data-i18n="chatsTitle">Chats</h2>
+      <p class="muted" data-i18n-html="chatsHint">List from <code>memory.json</code> and <code>arsiv.json</code>. <strong>Clear memory</strong> deletes the chat's recent memory, archive, summary and cached slot after you confirm with a second click.</p>
       <table>
-        <thead><tr><th>Chat</th><th>Recent</th><th>Archive</th><th>Last message</th><th>Actions</th></tr></thead>
+        <thead><tr><th data-i18n="thChat">Chat</th><th data-i18n="thRecent">Recent</th><th data-i18n="thArchive">Archive</th><th data-i18n="thLast">Last message</th><th data-i18n="thActions">Actions</th></tr></thead>
         <tbody id="chats-body"></tbody>
       </table>
       <p class="muted" id="chats-note"></p>
     </div>
 
     <div id="view-logs" class="hidden">
-      <h2>Logs</h2>
+      <h2 data-i18n="logsTitle">Logs</h2>
       <div class="row">
-        <button type="button" id="logs-refresh">Refresh</button>
-        <span class="muted">Last 200 lines of <code>bot.log</code>; refreshes automatically.</span>
+        <button type="button" id="logs-refresh" data-i18n="logsRefresh">Refresh</button>
+        <span class="muted" data-i18n-html="logsHint">Last 200 lines of <code>bot.log</code>; refreshes automatically.</span>
       </div>
       <pre id="logs-output"></pre>
     </div>
 
     <div id="view-settings" class="hidden">
-      <h2>Settings</h2>
-      <p class="muted">Edit <code>config.json</code> and save. A backup is written to <code>config.json.bak</code>. Then click <strong>Restart bot</strong> at the top to apply changes.</p>
+      <h2 data-i18n="settingsTitle">Settings</h2>
+      <p class="muted" data-i18n-html="settingsHint">Edit <code>config.json</code> and save. A backup is written to <code>config.json.bak</code>. Then click <strong>Restart bot</strong> at the top to apply changes.</p>
       <div class="row">
-        <button type="button" id="settings-reload">Reload</button>
-        <button type="button" id="settings-save" class="primary">Save</button>
+        <button type="button" id="settings-reload" data-i18n="settingsReload">Reload</button>
+        <button type="button" id="settings-save" class="primary" data-i18n="settingsSave">Save</button>
       </div>
       <textarea id="settings-text" spellcheck="false"></textarea>
       <p id="settings-message" class="muted"></p>
@@ -190,6 +199,212 @@ const PAGE = `<!doctype html>
   var clearArmedJid = null;
   var restartArmed = false;
   var restarting = false;
+  var lang = 'en';
+  try { if (localStorage.getItem('adminLang') === 'tr') lang = 'tr'; } catch (e) { lang = 'en'; }
+  var loginErrorState = null;
+  var restartStatusState = null;
+  var chatsNoteState = null;
+  var settingsMsgState = null;
+
+  var STRINGS = {
+    en: {
+      language: 'Language',
+      restartButton: 'Restart bot',
+      logout: 'Log out',
+      loginTitle: 'Log in',
+      loginHint: 'Enter the <code>adminToken</code> value from <code>config.json</code>. The panel listens only on 127.0.0.1.',
+      tokenPlaceholder: 'Admin token',
+      loginButton: 'Log in',
+      tabStatus: 'Status',
+      tabChats: 'Chats',
+      tabLogs: 'Logs',
+      tabSettings: 'Settings',
+      statusTitle: 'Status',
+      chatsTitle: 'Chats',
+      chatsHint: "List from <code>memory.json</code> and <code>arsiv.json</code>. <strong>Clear memory</strong> deletes the chat's recent memory, archive, summary and cached slot after you confirm with a second click.",
+      thChat: 'Chat',
+      thRecent: 'Recent',
+      thArchive: 'Archive',
+      thLast: 'Last message',
+      thActions: 'Actions',
+      logsTitle: 'Logs',
+      logsRefresh: 'Refresh',
+      logsHint: 'Last 200 lines of <code>bot.log</code>; refreshes automatically.',
+      settingsTitle: 'Settings',
+      settingsHint: 'Edit <code>config.json</code> and save. A backup is written to <code>config.json.bak</code>. Then click <strong>Restart bot</strong> at the top to apply changes.',
+      settingsReload: 'Reload',
+      settingsSave: 'Save',
+      invalidToken: 'Token is not valid.',
+      connected: 'connected',
+      notConnected: 'not connected',
+      account: 'Account',
+      modelLabel: 'Model',
+      modelReady: 'Model ready',
+      yes: 'yes',
+      no: 'no',
+      activeSlot: 'Active slot',
+      queuedMessages: 'Queued messages',
+      pcTools: 'PC tools',
+      replyInGroups: 'Reply in groups',
+      on: 'on',
+      off: 'off',
+      chatsInMemory: 'Chats in memory / archive',
+      uptime: 'Uptime',
+      updated: 'Updated',
+      noChats: 'No chat history yet.',
+      assistantPrefix: 'Assistant: ',
+      userPrefix: 'User: ',
+      clearMemory: 'Clear memory',
+      chatCount: '{n} chat(s).',
+      noLogs: '(no log lines yet)',
+      loaded: 'Loaded {path}.',
+      invalidJson: 'Invalid JSON: {error}',
+      saved: 'Saved. Click Restart bot at the top to apply the changes.',
+      couldNotSave: 'Could not save: {error}',
+      confirmRestart: 'Confirm restart',
+      restartConfirmNote: 'Click "Confirm restart" again to restart the bot.',
+      restartingButton: 'Restarting...',
+      restartingNote: 'Restarting the bot... waiting for it to come back.',
+      couldNotRestart: 'Could not restart: {error}',
+      botRestarted: 'Bot restarted.',
+      restartTimeout: 'The bot did not come back in 60 seconds. Check bot.log.',
+      confirmDelete: 'Confirm delete',
+      clearConfirmNote: 'Click "Confirm delete" again to delete the memory and archive of {jid}.',
+      cleared: 'Memory and archive deleted for {jid}.',
+      couldNotClear: 'Could not clear: {error}'
+    },
+    tr: {
+      language: 'Dil',
+      restartButton: 'Botu yeniden başlat',
+      logout: 'Çıkış yap',
+      loginTitle: 'Giriş yap',
+      loginHint: '<code>config.json</code> dosyasındaki <code>adminToken</code> değerini gir. Panel yalnızca 127.0.0.1 üzerinde dinler.',
+      tokenPlaceholder: 'Yönetici tokenı',
+      loginButton: 'Giriş yap',
+      tabStatus: 'Durum',
+      tabChats: 'Sohbetler',
+      tabLogs: 'Loglar',
+      tabSettings: 'Ayarlar',
+      statusTitle: 'Durum',
+      chatsTitle: 'Sohbetler',
+      chatsHint: '<code>memory.json</code> ve <code>arsiv.json</code> listesi. <strong>Hafızayı sil</strong>, ikinci tıklamayla onayladıktan sonra sohbetin son hafızasını, arşivini, özetini ve kayıtlı slot önbelleğini siler.',
+      thChat: 'Sohbet',
+      thRecent: 'Son',
+      thArchive: 'Arşiv',
+      thLast: 'Son mesaj',
+      thActions: 'İşlemler',
+      logsTitle: 'Loglar',
+      logsRefresh: 'Yenile',
+      logsHint: '<code>bot.log</code> dosyasının son 200 satırı; kendiliğinden yenilenir.',
+      settingsTitle: 'Ayarlar',
+      settingsHint: '<code>config.json</code> dosyasını düzenle ve kaydet. <code>config.json.bak</code> yedeği yazılır. Değişiklikleri uygulamak için üstteki <strong>Botu yeniden başlat</strong> düğmesine bas.',
+      settingsReload: 'Yeniden yükle',
+      settingsSave: 'Kaydet',
+      invalidToken: 'Token geçersiz.',
+      connected: 'bağlı',
+      notConnected: 'bağlı değil',
+      account: 'Hesap',
+      modelLabel: 'Model',
+      modelReady: 'Model hazır',
+      yes: 'evet',
+      no: 'hayır',
+      activeSlot: 'Etkin slot',
+      queuedMessages: 'Kuyruktaki mesajlar',
+      pcTools: 'Bilgisayar araçları',
+      replyInGroups: 'Gruplarda cevapla',
+      on: 'açık',
+      off: 'kapalı',
+      chatsInMemory: 'Hafıza / arşivdeki sohbet',
+      uptime: 'Çalışma süresi',
+      updated: 'Güncellendi',
+      noChats: 'Henüz sohbet geçmişi yok.',
+      assistantPrefix: 'Asistan: ',
+      userPrefix: 'Kullanıcı: ',
+      clearMemory: 'Hafızayı sil',
+      chatCount: '{n} sohbet.',
+      noLogs: '(henüz log satırı yok)',
+      loaded: '{path} yüklendi.',
+      invalidJson: 'Geçersiz JSON: {error}',
+      saved: 'Kaydedildi. Değişiklikleri uygulamak için üstteki Botu yeniden başlat düğmesine bas.',
+      couldNotSave: 'Kaydedilemedi: {error}',
+      confirmRestart: 'Yeniden başlatmayı onayla',
+      restartConfirmNote: 'Botu yeniden başlatmak için "Yeniden başlatmayı onayla" düğmesine tekrar bas.',
+      restartingButton: 'Yeniden başlatılıyor...',
+      restartingNote: 'Bot yeniden başlatılıyor... geri gelmesi bekleniyor.',
+      couldNotRestart: 'Yeniden başlatılamadı: {error}',
+      botRestarted: 'Bot yeniden başlatıldı.',
+      restartTimeout: 'Bot 60 saniyede geri gelmedi. bot.log dosyasına bak.',
+      confirmDelete: 'Silmeyi onayla',
+      clearConfirmNote: '{jid} sohbetinin hafızasını ve arşivini silmek için "Silmeyi onayla" düğmesine tekrar bas.',
+      cleared: '{jid} için hafıza ve arşiv silindi.',
+      couldNotClear: 'Silinemedi: {error}'
+    }
+  };
+
+  function t(key, vars) {
+    var text = (STRINGS[lang] && STRINGS[lang][key]) || STRINGS.en[key] || key;
+    if (vars) {
+      Object.keys(vars).forEach(function (name) {
+        text = text.split('{' + name + '}').join(String(vars[name] == null ? '' : vars[name]));
+      });
+    }
+    return text;
+  }
+
+  function renderNote(id, state) {
+    var el = $(id);
+    if (!state) { el.textContent = ''; return; }
+    el.textContent = state.key ? t(state.key, state.vars) : (state.raw || '');
+  }
+
+  function setRestartStatus(key, vars) {
+    restartStatusState = key ? { key: key, vars: vars || {} } : null;
+    renderNote('restart-status', restartStatusState);
+  }
+
+  function setChatsNote(key, vars) {
+    chatsNoteState = key ? { key: key, vars: vars || {} } : null;
+    renderNote('chats-note', chatsNoteState);
+  }
+
+  function renderSettingsMessage() {
+    var msg = $('settings-message');
+    msg.textContent = settingsMsgState
+      ? (settingsMsgState.key ? t(settingsMsgState.key, settingsMsgState.vars) : (settingsMsgState.raw || ''))
+      : '';
+    msg.className = settingsMsgState && settingsMsgState.kind ? settingsMsgState.kind : 'muted';
+  }
+
+  function setSettingsMessage(state) {
+    settingsMsgState = state;
+    renderSettingsMessage();
+  }
+
+  function applyStatic() {
+    document.documentElement.lang = lang;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n]'), function (el) {
+      el.textContent = t(el.getAttribute('data-i18n'));
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-html]'), function (el) {
+      el.innerHTML = t(el.getAttribute('data-i18n-html'));
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-placeholder]'), function (el) {
+      el.setAttribute('placeholder', t(el.getAttribute('data-i18n-placeholder')));
+    });
+    $('lang').value = lang;
+    $('lang').setAttribute('aria-label', t('language'));
+  }
+
+  function applyLanguage() {
+    applyStatic();
+    renderRestartButton();
+    renderNote('login-error', loginErrorState);
+    renderNote('restart-status', restartStatusState);
+    renderNote('chats-note', chatsNoteState);
+    if (settingsMsgState) renderSettingsMessage();
+    clearArmedJid = null;
+    refreshCurrent();
+  }
 
   function esc(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
@@ -197,26 +412,33 @@ const PAGE = `<!doctype html>
     });
   }
 
-  function resetRestartButton() {
-    restartArmed = false;
+  function renderRestartButton() {
     var btn = $('restart');
-    btn.textContent = 'Restart bot';
-    btn.classList.remove('confirm');
-    btn.disabled = false;
+    btn.textContent = restarting ? t('restartingButton') : (restartArmed ? t('confirmRestart') : t('restartButton'));
+    btn.classList.toggle('confirm', !restarting && restartArmed);
+    btn.disabled = restarting;
   }
 
-  function showLogin(message) {
+  function resetRestartButton() {
+    restartArmed = false;
+    renderRestartButton();
+  }
+
+  function showLogin(error) {
     token = '';
     clearArmedJid = null;
     restarting = false;
-    resetRestartButton();
-    $('restart-status').textContent = '';
+    restartArmed = false;
+    renderRestartButton();
+    restartStatusState = null;
+    renderNote('restart-status', null);
+    loginErrorState = error || null;
+    renderNote('login-error', loginErrorState);
     sessionStorage.removeItem('adminToken');
     $('panel').classList.add('hidden');
     $('restart').classList.add('hidden');
     $('logout').classList.add('hidden');
     $('login').classList.remove('hidden');
-    $('login-error').textContent = message || '';
     if (timer) { clearInterval(timer); timer = null; }
   }
 
@@ -237,7 +459,7 @@ const PAGE = `<!doctype html>
     var data = {};
     try { data = await res.json(); } catch (e) { data = { ok: false, error: 'HTTP ' + res.status }; }
     if (res.status === 401) {
-      showLogin('Token is not valid.');
+      showLogin({ key: 'invalidToken' });
       throw new Error('unauthorized');
     }
     if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status));
@@ -254,19 +476,19 @@ const PAGE = `<!doctype html>
     var data = await api('/api/status');
     var s = data.status || {};
     rows('status-body', [
-      ['WhatsApp', s.whatsappConnected ? 'connected' : 'not connected'],
-      ['Account', s.whatsappAccount || '-'],
-      ['Model', s.model || '-'],
+      ['WhatsApp', s.whatsappConnected ? t('connected') : t('notConnected')],
+      [t('account'), s.whatsappAccount || '-'],
+      [t('modelLabel'), s.model || '-'],
       ['llama-server', s.serverUrl || '-'],
-      ['Model ready', s.modelReady ? 'yes' : 'no'],
-      ['Active slot', s.activeSlot || '-'],
-      ['Queued messages', s.queuedMessages],
-      ['PC tools', s.pcToolsEnabled ? 'on' : 'off'],
-      ['Reply in groups', s.replyInGroups ? 'on' : 'off'],
-      ['Chats in memory / archive', (s.memoryChats || 0) + ' / ' + (s.archiveChats || 0)],
-      ['Uptime', s.uptimeSeconds + ' s']
+      [t('modelReady'), s.modelReady ? t('yes') : t('no')],
+      [t('activeSlot'), s.activeSlot || '-'],
+      [t('queuedMessages'), s.queuedMessages],
+      [t('pcTools'), s.pcToolsEnabled ? t('on') : t('off')],
+      [t('replyInGroups'), s.replyInGroups ? t('on') : t('off')],
+      [t('chatsInMemory'), (s.memoryChats || 0) + ' / ' + (s.archiveChats || 0)],
+      [t('uptime'), s.uptimeSeconds + ' s']
     ]);
-    $('status-note').textContent = 'Updated ' + new Date().toLocaleTimeString();
+    $('status-note').textContent = t('updated') + ' ' + new Date().toLocaleTimeString(lang === 'tr' ? 'tr-TR' : 'en-US');
   }
 
   async function refreshChats() {
@@ -274,40 +496,36 @@ const PAGE = `<!doctype html>
     var chats = data.chats || [];
     if (!chats.length) {
       rows('chats-body', []);
-      $('chats-note').textContent = 'No chat history yet.';
+      setChatsNote('noChats');
       return;
     }
     $('chats-body').innerHTML = chats.map(function (c) {
-      var last = c.lastMessage ? ((c.lastRole === 'assistant' ? 'Assistant: ' : 'User: ') + c.lastMessage) : '-';
-      return '<tr><td>' + esc(c.jid) + '</td><td>' + esc(c.recent) + '</td><td>' + esc(c.archived) + '</td><td>' + esc(last) + '</td><td><button type="button" class="small danger" data-clear="' + esc(c.jid) + '">Clear memory</button></td></tr>';
+      var last = c.lastMessage ? ((c.lastRole === 'assistant' ? t('assistantPrefix') : t('userPrefix')) + c.lastMessage) : '-';
+      return '<tr><td>' + esc(c.jid) + '</td><td>' + esc(c.recent) + '</td><td>' + esc(c.archived) + '</td><td>' + esc(last) + '</td><td><button type="button" class="small danger" data-clear="' + esc(c.jid) + '">' + esc(t('clearMemory')) + '</button></td></tr>';
     }).join('');
-    $('chats-note').textContent = chats.length + ' chat(s).';
+    setChatsNote('chatCount', { n: chats.length });
   }
 
   async function refreshLogs() {
     var data = await api('/api/logs?lines=200');
-    $('logs-output').textContent = (data.lines || []).join('\\n') || '(no log lines yet)';
+    $('logs-output').textContent = (data.lines || []).join(String.fromCharCode(10)) || t('noLogs');
   }
 
   async function loadSettings() {
     var data = await api('/api/config');
     $('settings-text').value = JSON.stringify(data.config, null, 2);
-    $('settings-message').textContent = 'Loaded ' + (data.path || 'config.json') + '.';
-    $('settings-message').className = 'muted';
+    setSettingsMessage({ key: 'loaded', vars: { path: data.path || 'config.json' }, kind: 'muted' });
   }
 
   async function saveSettings() {
-    var msg = $('settings-message');
     var parsed;
     try { parsed = JSON.parse($('settings-text').value); }
-    catch (e) { msg.textContent = 'Invalid JSON: ' + e.message; msg.className = 'error'; return; }
+    catch (e) { setSettingsMessage({ key: 'invalidJson', vars: { error: e.message }, kind: 'error' }); return; }
     try {
       await api('/api/config', { method: 'PUT', body: JSON.stringify(parsed) });
-      msg.textContent = 'Saved. Click Restart bot at the top to apply the changes.';
-      msg.className = 'ok';
+      setSettingsMessage({ key: 'saved', kind: 'ok' });
     } catch (e) {
-      msg.textContent = 'Could not save: ' + e.message;
-      msg.className = 'error';
+      setSettingsMessage({ key: 'couldNotSave', vars: { error: e.message }, kind: 'error' });
     }
   }
 
@@ -332,8 +550,7 @@ const PAGE = `<!doctype html>
     });
     if (name === 'settings') {
       loadSettings().catch(function (e) {
-        $('settings-message').textContent = e.message;
-        $('settings-message').className = 'error';
+        setSettingsMessage({ raw: e.message, kind: 'error' });
       });
     } else {
       refreshCurrent();
@@ -351,31 +568,30 @@ const PAGE = `<!doctype html>
       showPanel();
       selectTab('status');
     } catch (e) {
-      if (e.message !== 'unauthorized') showLogin(e.message);
+      if (e.message !== 'unauthorized') showLogin({ raw: e.message });
     }
   });
 
-  $('logout').addEventListener('click', function () { showLogin(''); });
+  $('logout').addEventListener('click', function () { showLogin(null); });
   $('restart').addEventListener('click', async function () {
     if (restarting) return;
     if (!restartArmed) {
       restartArmed = true;
-      $('restart').textContent = 'Confirm restart';
-      $('restart').classList.add('confirm');
-      $('restart-status').textContent = 'Click "Confirm restart" again to restart the bot.';
+      renderRestartButton();
+      setRestartStatus('restartConfirmNote');
       return;
     }
+    restartArmed = false;
     restarting = true;
-    $('restart').disabled = true;
-    $('restart').textContent = 'Restarting...';
-    $('restart-status').textContent = 'Restarting the bot... waiting for it to come back.';
+    renderRestartButton();
+    setRestartStatus('restartingNote');
     try {
       await api('/api/restart', { method: 'POST' });
     } catch (e) {
       if (e.message === 'unauthorized') return;
       restarting = false;
-      resetRestartButton();
-      $('restart-status').textContent = 'Could not restart: ' + e.message;
+      renderRestartButton();
+      setRestartStatus('couldNotRestart', { error: e.message });
       return;
     }
     var back = false;
@@ -390,12 +606,12 @@ const PAGE = `<!doctype html>
       }
     }
     restarting = false;
-    resetRestartButton();
+    renderRestartButton();
     if (back) {
-      $('restart-status').textContent = 'Bot restarted.';
+      setRestartStatus('botRestarted');
       refreshCurrent();
     } else {
-      $('restart-status').textContent = 'The bot did not come back in 60 seconds. Check bot.log.';
+      setRestartStatus('restartTimeout');
     }
   });
   $('tabs').addEventListener('click', function (ev) {
@@ -406,13 +622,12 @@ const PAGE = `<!doctype html>
     var btn = ev.target && ev.target.closest ? ev.target.closest('button[data-clear]') : null;
     if (!btn) return;
     var jid = btn.getAttribute('data-clear');
-    var note = $('chats-note');
     if (btn.getAttribute('data-armed') !== '1') {
       clearArmedJid = jid;
       btn.setAttribute('data-armed', '1');
-      btn.textContent = 'Confirm delete';
+      btn.textContent = t('confirmDelete');
       btn.classList.add('confirm');
-      note.textContent = 'Click "Confirm delete" again to delete the memory and archive of ' + jid + '.';
+      setChatsNote('clearConfirmNote', { jid: jid });
       return;
     }
     clearArmedJid = null;
@@ -420,27 +635,32 @@ const PAGE = `<!doctype html>
     try {
       await api('/api/chats/' + encodeURIComponent(jid), { method: 'DELETE' });
       await refreshChats();
-      $('chats-note').textContent = 'Memory and archive deleted for ' + jid + '.';
+      setChatsNote('cleared', { jid: jid });
     } catch (e) {
-      note.textContent = 'Could not clear: ' + e.message;
+      setChatsNote('couldNotClear', { error: e.message });
       btn.disabled = false;
     }
   });
   $('logs-refresh').addEventListener('click', function () { refreshLogs().catch(function () {}); });
   $('settings-reload').addEventListener('click', function () {
     loadSettings().catch(function (e) {
-      $('settings-message').textContent = e.message;
-      $('settings-message').className = 'error';
+      setSettingsMessage({ raw: e.message, kind: 'error' });
     });
   });
   $('settings-save').addEventListener('click', function () { saveSettings(); });
+  $('lang').addEventListener('change', function () {
+    lang = $('lang').value === 'tr' ? 'tr' : 'en';
+    try { localStorage.setItem('adminLang', lang); } catch (e) {}
+    applyLanguage();
+  });
 
+  applyLanguage();
   if (token) {
     api('/api/status').then(function () {
       showPanel();
       selectTab('status');
     }).catch(function (e) {
-      if (e.message !== 'unauthorized') showLogin('');
+      if (e.message !== 'unauthorized') showLogin(null);
     });
   }
 })();
