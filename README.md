@@ -42,10 +42,12 @@ The default prompts and tools are in Turkish; you can change the prompts and per
 
 ### 1. Get the code and install dependencies
 
+For an existing bot, follow [SQLite upgrade and backups](#sqlite-upgrade-and-backups). For a new installation, clone the branch that includes SQLite and model profiles.
+
 ```bash
-git clone https://github.com/tr1ckyv2/ai-wa-api.git
+git clone --branch codex/sqlite-models https://github.com/tr1ckyv2/ai-wa-api.git
 cd ai-wa-api
-npm install
+npm ci
 ```
 
 ### 2. Install and start llama-server
@@ -210,13 +212,25 @@ The admin Status tab and `[perf]` lines in `bot.log` show timings for the latest
 
 ## SQLite upgrade and backups
 
-1. Stop the bot, back up the old memory files and run `npm ci` in the project folder. Keep your existing `config.json`.
-2. Run `npm start`. On first start, `memory-store.js` imports `memory.json`, `arsiv.json`, `hafiza-ozet-*.txt` and `hafiza-bekleyen-*.json` into `memory.sqlite` in one transaction. Indexing a large archive can take time. Invalid data rolls back the import. Fix the file named in the error and start again.
-3. Verify message counts in the panel. The old files remain untouched and stop receiving updates. Neither `.hafiza sil` nor the panel's clear action removes old backups or logs. Move them to a secure location. Deleting the database while the old files are present will reimport old messages on the next start.
+Stop the bot. **Copy** any existing `config.json`, `memory.json`, `arsiv.json`, `hafiza-ozet-*.txt` and `hafiza-bekleyen-*.json` files to a secure folder. Leave the originals in place for the import. Run these commands in your existing project folder.
 
-For backups, stop the bot and copy `memory.sqlite` together with any `memory.sqlite-wal` and `memory.sqlite-shm` files. They contain private messages in plain text.
+```powershell
+git fetch origin
+git switch codex/sqlite-models
+git pull --ff-only origin codex/sqlite-models
+npm ci
+npm start
+```
 
-Run `npm run bench:memory` to measure storage performance on your machine. `scripts/bench-memory.mjs` imports 100,000 synthetic messages in a temporary folder and reports median and 95th percentile search, recall and write times in milliseconds. It leaves the real archive untouched.
+On first start, `memory-store.js` imports messages, summaries and pending messages into `memory.sqlite` in one transaction. Indexing a large archive can take time. Invalid data rolls back the import. Fix the file named in the error and start again.
+
+**Verify the migration.** With the bot and llama-server running, open a second terminal in the project folder and run `npm run doctor`. Send `.durum` in WhatsApp to check the chat’s archive count. If the [admin panel](#admin-panel-optional) is enabled, look up an older message in **Memory**.
+
+**Protect the old files.** After migration, the bot writes new messages only to SQLite. If you switch back to a previous release, those messages will be absent from the old JSON files. Clearing a chat with `.hafiza sil` or the panel leaves old files and logs intact. Once you verify the import, move the legacy memory files out of the project folder to a secure location. Deleting the database while those files are present will reimport old messages on the next start.
+
+**To back up SQLite**, stop the bot and copy `memory.sqlite` together with any `memory.sqlite-wal` and `memory.sqlite-shm` files. They contain private messages in plain text.
+
+**To measure search and write times**, run `npm run bench:memory`. The `scripts/bench-memory.mjs` script imports 100,000 synthetic messages in a temporary folder and leaves the real archive untouched. It reports the median and 95th percentile (`p95`) in milliseconds over 51 samples per operation. For model generation speed, see [CPU performance and measurement](#cpu-performance-and-measurement).
 
 ## Admin panel (optional)
 
@@ -252,9 +266,11 @@ The API expects `Authorization: Bearer <token>`. To check status, run `curl -H "
 
 ### Model profiles and KV cache
 
-Start the local llama-server first. Under **Models → Add profile**, enter a name, server URL (for example `http://127.0.0.1:8081`) and an alias. Click **Find models** to list aliases from `/v1/models`. Click **Check**, then **Activate**. `models.js` accepts only loopback addresses for new profiles. A switch waits for the current reply to finish. The previous selection stays active if the endpoint is unreachable or the alias is missing.
+1. Start the target model with llama-server. The panel connects to a running server. llama-server handles GGUF loading and RAM usage. To run one large model at a time on 32 GB RAM, stop the previous server before starting the next one.
+2. Under **Models → Add profile**, enter a name and a local server URL such as `http://127.0.0.1:8081`. Leave off the `/v1` path. Click **Find models** to list aliases from `/v1/models`.
+3. Select an alias and click **Save profile**. On the saved profile, click **Check**, then **Activate**. Switching waits for the current reply to finish. The previous selection stays active if the endpoint is unreachable or the alias is missing.
 
-One profile is active at a time. All profiles share chat history. Your choice persists across restarts. Activate the `config.json` profile to use the defaults again. The panel connects to existing servers. llama-server handles GGUF loading and RAM usage. With 32 GB RAM, run one large model at a time.
+One profile is active at a time. All profiles share chat history. The `models.js` module saves your selection in SQLite so it persists across restarts. To edit or remove a custom profile that is currently active, switch to another profile first. Edit the default profile in **Settings**. To return to the default model, start its server and activate the `config.json` profile under **Models**.
 
 Enable slot files only for a single slot (`-np 1`) with the same `--slot-save-path` and `slotDir`. This option starts off for added profiles. Files are isolated by profile, server URL and alias. Unsupported slot APIs pause disk requests for 60 seconds. Clear the profile's KV files if you replace the GGUF behind an existing alias.
 
@@ -396,14 +412,14 @@ All of these are ignored by `.gitignore`. Never commit `config.json`, `auth/` or
 - **Persona**: edit `systemPrompt`, `opSystemPrompt`, `selfSystemPrompt` and `opTurnNote`.
 - **Weather default location**: if a weather question has no city name, `web.js` uses Istanbul. Change `DEFAULT_PLACE` in `web.js`.
 - **Reply length**: change `maxReplyTokens`. The prompts also ask for short replies.
-- **Model**: change `model` in `config.json` and the `--alias` / `-m` values in the start script.
+- **To change the default model**, set `-m` in the start script to the GGUF file. Match `--alias` to `model` in `config.json`. If another profile is active, switch back to the default in [Models](#model-profiles-and-kv-cache).
 - **KV cache** can be cleared for the active profile from Models. If the panel is unavailable, stop the bot, remove `slot-*.bin` and `warmup-*.bin` in `slotDir`, then restart. The legacy `warmup.bin` is unused.
 
 ## Troubleshooting
 
 The log lines below are the default Turkish texts. If you changed `texts.logs` in `config.json` (for example with `config.example.en.json`), your log text is different; the key in parentheses shows which entry to look for.
 
-- **The bot replies but the model is slow**: first replies after a prompt or history change are slower. Watch `bot.log` for the warm-up line (`texts.logs.warmupDone`, default `Model isindi`) and the loaded-memory line (`texts.logs.slotLoaded`, default `... hafizasi yuklendi ...`). On CPU, use a smaller model or more threads (`-t`).
+- If the first reply is slow, check **model warm-up**. A change to the system prompt or chat history can increase the time to the first reply. Watch `bot.log` for the warm-up line (`texts.logs.warmupDone`, default `Model isindi`) and the loaded-memory line (`texts.logs.slotLoaded`, default `... hafizasi yuklendi ...`). On Windows, use the [CPU benchmark](#cpu-performance-and-measurement) to select thread counts.
 - **LLM error in the log (`texts.logs.llmError`, default `LLM hatasi`)**: llama-server is not running, not ready, or `serverUrl`/`model` is wrong. Check `http://127.0.0.1:8080/health` and the llama-server console. On a timeout, look for the `texts.logs.llmTimeout` line; the bot sends `texts.replies.llmFailed` as the reply.
 - **QR code does not appear**: delete the `auth/` folder and start the bot again. Scan the new `qr.png`.
 - **Session logged out (`texts.logs.loggedOut`, default includes `loggedOut`)**: the WhatsApp session was removed from the phone. Delete `auth/`, restart, and link the device again.

@@ -42,10 +42,12 @@ Varsayılan komutlar ve araçlar Türkçedir; kişiliği ve üslubu `config.json
 
 ### 1. Kodu al ve bağımlılıkları kur
 
+Mevcut bir botu güncelliyorsan [SQLite geçişi ve yedekleme](#sqlite-geçişi-ve-yedekleme) bölümüne geç. Yeni kurulumda SQLite ve model profillerini içeren dalı indir.
+
 ```bash
-git clone https://github.com/tr1ckyv2/ai-wa-api.git
+git clone --branch codex/sqlite-models https://github.com/tr1ckyv2/ai-wa-api.git
 cd ai-wa-api
-npm install
+npm ci
 ```
 
 ### 2. llama-server'ı kur ve başlat
@@ -210,13 +212,25 @@ Yönetim panelinin Durum sekmesi ve `bot.log` içindeki `[perf]` satırı son mo
 
 ## SQLite geçişi ve yedekleme
 
-1. Botu durdur. Eski hafıza dosyalarını yedekle ve proje dizininde `npm ci` çalıştır. Var olan `config.json` dosyanı koru.
-2. `npm start` ile botu başlat. `memory-store.js` ilk açılışta `memory.json`, `arsiv.json`, `hafiza-ozet-*.txt` ve `hafiza-bekleyen-*.json` dosyalarını tek işlemde `memory.sqlite` içine aktarır. Büyük arşivlerde ilk dizinleme zaman alabilir. Geçersiz kayıtta işlem geri alınır. Hata mesajında belirtilen dosyayı düzeltip tekrar başlat.
-3. Mesaj sayılarını panelden kontrol et. Eski dosyalar yerinde kalır ve artık güncellenmez. `.hafiza sil` ve paneldeki silme işlemi eski yedekleri veya günlükleri temizlemez. Onları güvenli bir yere taşı. Eski dosyalar yerindeyken veritabanını silersen sonraki açılışta eski mesajlar yeniden aktarılır.
+Botu durdur. `config.json`, `memory.json`, `arsiv.json`, `hafiza-ozet-*.txt` ve `hafiza-bekleyen-*.json` dosyalarından mevcut olanları güvenli bir klasöre **kopyala**. Botun aktarım için asıl dosyalara ihtiyacı var. Mevcut proje klasöründe şu komutları çalıştır.
 
-Yedek alırken botu durdur ve `memory.sqlite` ile varsa `memory.sqlite-wal` ve `memory.sqlite-shm` dosyalarını birlikte kopyala. Dosyalar özel mesajları düz metin olarak içerir.
+```powershell
+git fetch origin
+git switch codex/sqlite-models
+git pull --ff-only origin codex/sqlite-models
+npm ci
+npm start
+```
 
-Kendi diskinde ölçmek için `npm run bench:memory` çalıştır. `scripts/bench-memory.mjs` geçici bir klasöre 100 bin örnek mesaj aktarır. Arama, hatırlama ve yazma işlemlerinin medyan ve yüzde 95 gecikmesini milisaniye olarak verir. Botun kayıtlarına erişmez.
+İlk açılışta `memory-store.js` sohbet geçmişini, özetleri ve özet bekleyen mesajları tek işlemde `memory.sqlite` içine aktarır. Büyük arşivlerde ilk dizinleme zaman alabilir. Geçersiz kayıtta işlem geri alınır. Hata mesajında belirtilen dosyayı düzeltip tekrar başlat.
+
+**Geçişi doğrula.** Bot ve llama-server çalışırken ikinci bir terminalde proje klasöründen `npm run doctor` çalıştır. WhatsApp’ta `.durum` ile sohbetin arşiv sayısını kontrol et. [Yönetim paneli](#yönetim-arayüzü-opsiyonel) açıksa **Hafıza** sekmesinde eski bir mesajı ara.
+
+**Eski dosyaları koru.** Başarılı geçişten sonra bot yeni mesajları yalnızca SQLite’a yazar. Önceki sürüme dönersen bu mesajlar eski JSON dosyalarında görünmez. `.hafiza sil` ve paneldeki silme işlemi eski dosyaları veya günlükleri temizlemez. Geçişi doğruladıktan sonra eski hafıza dosyalarını proje klasöründen güvenli bir yere taşı. Dosyalar yerindeyken veritabanını silersen bot sonraki açılışta eski mesajları yeniden aktarır.
+
+**Yeni yedek almak için** botu durdur. `memory.sqlite` ile varsa `memory.sqlite-wal` ve `memory.sqlite-shm` dosyalarını birlikte kopyala. Bunlar özel mesajları düz metin olarak içerir.
+
+**Arama ve yazma sürelerini ölçmek için** `npm run bench:memory` çalıştır. `scripts/bench-memory.mjs` geçici bir klasöre 100 bin örnek mesaj aktarır ve gerçek arşive dokunmaz. Her işlem için 51 ölçümün medyanını ve 95. yüzdelik değerini (`p95`) milisaniye olarak gösterir. Modelin üretim hızını görmek için [CPU performansı ve ölçüm](#cpu-performansı-ve-ölçüm) bölümüne bak.
 
 ## Yönetim arayüzü (opsiyonel)
 
@@ -252,9 +266,11 @@ API isteklerinde `Authorization: Bearer <token>` kullan. Durumu kontrol etmek i�
 
 ### Model profilleri ve KV önbelleği
 
-Önce yerel llama-server'ı başlat. **Modeller → Profil ekle** altında profil adını, sunucu adresini (örneğin `http://127.0.0.1:8081`) ve modelin takma adını gir. **Modelleri bul** düğmesi `/v1/models` listesini getirir. **Kontrol et** ile doğrula ve **Etkinleştir** düğmesine bas. `models.js` yeni profillerde yalnızca yerel adreslere izin verir. Geçiş, devam eden yanıt bittikten sonra gerçekleşir. Sunucuya ulaşılamazsa veya takma ad bulunamazsa mevcut seçim korunur.
+1. Kullanacağın modeli llama-server ile başlat. Panel çalışan sunucuya bağlanır. Model dosyasını yükleme ve RAM yönetimi llama-server’a aittir. 32 GB RAM ile tek büyük model çalıştıracaksan yeni modeli başlatmadan önce eski sunucuyu durdur.
+2. **Modeller → Profil ekle** bölümünde profil adını ve yerel sunucu adresini gir. Örneğin `http://127.0.0.1:8081` kullan. Adrese `/v1` ekleme. **Modelleri bul** düğmesi `/v1/models` listesini getirir.
+3. Takma adı seçip **Profili kaydet** düğmesine bas. Kaydedilen profilde **Kontrol et** ile bağlantıyı doğrula ve **Etkinleştir** düğmesine bas. Geçiş, devam eden yanıt bittikten sonra gerçekleşir. Sunucuya ulaşılamazsa veya takma ad bulunamazsa mevcut seçim korunur.
 
-Bir defada tek profil etkindir. Tüm profiller aynı sohbet geçmişini kullanır. Seçim yeniden başlatıldığında korunur. Varsayılan ayarlara dönmek için `config.json` profilini etkinleştir. Panel mevcut sunuculara bağlanır. GGUF yükleme ve RAM yönetimi llama-server'a aittir. 32 GB RAM ile aynı anda tek büyük model çalıştırman önerilir.
+Bir defada tek profil etkindir. Tüm profiller aynı sohbet geçmişini kullanır. `models.js` seçimi SQLite’a kaydeder. Bot yeniden başlatıldığında aynı profili kullanır. Eklediğin profil etkinse onu düzenlemek veya kaldırmak için önce başka bir profile geç. Varsayılan profili **Ayarlar** sekmesinden düzenleyebilirsin. Varsayılan modele dönmek için ilgili sunucuyu başlatıp **Modeller** sekmesinde `config.json` profilini etkinleştir.
 
 Slot kaydını yalnızca sunucuda `-np 1` kullanıyorsan ve `--slot-save-path` ile `slotDir` aynı dizini gösteriyorsa aç. Yeni profillerde varsayılan olarak kapalıdır. Profil, adres ve takma ada göre ayrı dosyalar kullanılır. Slot API'si desteklenmiyorsa disk istekleri 60 saniye duraklar. Aynı takma ad altında GGUF dosyasını değiştirirsen o profilin KV dosyalarını temizle.
 
@@ -396,14 +412,14 @@ Bunların hepsi `.gitignore` ile dışarıda tutulur. `config.json`, `auth/` ve 
 - **Kişilik**: `systemPrompt`, `opSystemPrompt`, `selfSystemPrompt` ve `opTurnNote` alanlarını düzenle.
 - **Varsayılan hava durumu konumu**: şehir adı olmayan hava durumu sorusunda `web.js` İstanbul'u kullanır. `web.js` içindeki `DEFAULT_PLACE` değerini değiştir.
 - **Cevap uzunluğu**: `maxReplyTokens` değerini değiştir. Promptlar da kısa cevap ister.
-- **Model**: `config.json` içindeki `model` ile başlatma betiğindeki `--alias` / `-m` değerlerini değiştir.
+- **Varsayılan modeli değiştirmek için** başlatma betiğinde `-m` ile GGUF dosyasını seç. `--alias` ile `config.json` içindeki `model` aynı olmalı. Başka bir profil etkinse [Modeller sekmesinden](#model-profilleri-ve-kv-önbelleği) varsayılan profile dön.
 - **KV önbelleği** için Modeller sekmesinden etkin profilin dosyalarını temizle. Panel açılamıyorsa botu durdur, `slotDir` dizinindeki `slot-*.bin` ve `warmup-*.bin` dosyalarını kaldırıp botu yeniden başlat. Eski `warmup.bin` artık kullanılmaz.
 
 ## Sorun giderme
 
 Aşağıdaki log satırları varsayılan Türkçe metinlerdir. `config.json` içinde `texts.logs` değiştirildiyse (örneğin `config.example.en.json` ile) log metni farklı olur; parantez içindeki anahtar hangi satıra bakacağını gösterir.
 
-- **Bot cevap veriyor ama model yavaş**: prompt veya geçmiş değiştikten sonra ilk cevaplar daha yavaştır. `bot.log` içinde ısınma satırına (`texts.logs.warmupDone`, varsayılan `Model isindi`) ve hafıza yükleme satırına (`texts.logs.slotLoaded`, varsayılan `... hafizasi yuklendi ...`) bak. CPU'da daha küçük bir model ya da daha fazla iş parçacığı (`-t`) kullan.
+- İlk yanıt yavaşsa **modelin ısınmasını** kontrol et. Sistem istemi veya geçmiş değiştiğinde ilk yanıt daha uzun sürebilir. `bot.log` içinde ısınma satırına (`texts.logs.warmupDone`, varsayılan `Model isindi`) ve hafıza yükleme satırına (`texts.logs.slotLoaded`, varsayılan `... hafizasi yuklendi ...`) bak. Windows’ta CPU iş parçacığı sayısını seçmek için [ölçüm adımlarını](#cpu-performansı-ve-ölçüm) uygula.
 - **Logda LLM hatası (`texts.logs.llmError`, varsayılan `LLM hatasi`)**: llama-server çalışmıyor, hazır değil ya da `serverUrl`/`model` yanlış. `http://127.0.0.1:8080/health` adresini ve llama-server konsolunu kontrol et. Zaman aşımında `texts.logs.llmTimeout` satırına bak; bot cevap olarak `texts.replies.llmFailed` metnini gönderir.
 - **QR kodu görünmüyor**: `auth/` klasörünü sil ve botu tekrar başlat. Yeni `qr.png` kodunu tara.
 - **Oturum kapatılmış (`texts.logs.loggedOut`, varsayılan `loggedOut` içerir)**: WhatsApp oturumu telefondan kaldırılmış. `auth/` klasörünü sil, yeniden başlat ve cihazı tekrar bağla.
