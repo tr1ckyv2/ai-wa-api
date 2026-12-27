@@ -63,12 +63,16 @@ const documentedFiles = [
   'index.js',
   'web.js',
   'admin.js',
+  'memory-store.js',
+  'models.js',
+  'test/memory.test.mjs',
   'setup.js',
   'doctor.js',
   'test/smoke.test.mjs',
   'test/optimize.test.mjs',
   'test/web.test.mjs',
   'scripts/optimize.mjs',
+  'scripts/bench-memory.mjs',
   'scripts/check-docs.mjs',
   'config.example.json',
   'config.example.en.json',
@@ -136,7 +140,7 @@ if (cfgTr && cfgEn) {
   // Compare texts keys in config.example.en.json with DEFAULT_TEXTS in index.js.
   const tmpDir = fs.mkdtempSync(path.join(repoRoot, 'test', '.tmp-docs-'));
   try {
-    for (const file of ['index.js', 'web.js', 'admin.js', 'package.json']) {
+    for (const file of ['index.js', 'web.js', 'admin.js', 'models.js', 'memory-store.js', 'package.json']) {
       fs.copyFileSync(path.join(repoRoot, file), path.join(tmpDir, file));
     }
     fs.writeFileSync(
@@ -144,6 +148,7 @@ if (cfgTr && cfgEn) {
       JSON.stringify({ model: 'docs-check', serverUrl: 'http://127.0.0.1:8080', owner: { name: 'Docs Check' } })
     );
     const mod = await import(pathToFileURL(path.join(tmpDir, 'index.js')).href);
+    mod.store.close();
     const flatten = (obj, prefix = '') =>
       Object.entries(obj || {}).flatMap(([key, value]) =>
         value && typeof value === 'object' ? flatten(value, `${prefix}${key}.`) : [`${prefix}${key}`]

@@ -21,16 +21,16 @@ The default prompts and tools are in Turkish; you can change the prompts and per
     The bot keeps up to 128 successful lookups in memory. It reuses news for 30 seconds, general searches for 60 seconds, forecasts for 2 minutes and coordinates for 1 hour. Failed and empty lookups are retried on the next request.
   - `recall_memory`: searches the full chat archive for old details. Used in the OP chat.
   - `pc_run` and `pc_screenshot` (Windows only, owner only, **off by default**): run PowerShell commands and take screenshots, sent as WhatsApp photos. Turn them on with `enablePcTools: true` in `config.json`.
-- **Memory**: recent history per chat (`memory.json`), a full archive (`arsiv.json`), and a rolling summary for the OP chat (`hafiza-ozet-*.txt`).
+- **SQLite memory** stores recent messages, the archive and OP summaries. The FTS5 index supports Turkish text search.
 - **KV cache reuse**: the bot saves and restores the llama.cpp slot state, so the system prompt and history are not re-processed on every message.
 - **Anti-repeat**: the bot checks its own recent replies and asks the model to rewrite repeated answers.
 - **Chat commands**: `.yardim`, `.durum` and `.hafiza sil` (owner only, asks for confirmation).
-- **Optional admin panel**: off by default. When enabled, it listens only on `127.0.0.1`, needs `adminToken`, shows status, chats and logs, lets you edit `config.json`, clear a chat's memory and restart the bot.
+- **Local admin panel** with performance charts, archive search and model switching. Disabled by default, requires `adminToken`.
 - **Per-chat queues and merging**: every chat has its own queue, so a slow reply or a message burst in one chat does not block commands or message handling in other chats. Consecutive text messages from the same sender in the same chat are merged into one reply after a short wait (`mergeDelayMs`, default 350 ms). With one llama-server slot (`-np 1`), model replies are still generated one at a time. Each LLM request has a timeout (`llmTimeoutMs`, default 240000 ms); on timeout the bot sends the fallback reply and the queue keeps going.
 
 ## Requirements
 
-- **Node.js 20 or newer**.
+- **Node.js 20 or newer**. Use Node.js 24 LTS x64 on Windows. If no prebuilt `better-sqlite3` binary is available, installation requires Python and Visual Studio C++ build tools on Windows.
 - **llama.cpp `llama-server`** with an OpenAI-compatible `/v1/chat/completions` endpoint.
   - Use a chat model that supports **tool calling** and, for images, a matching **mmproj** vision file.
   - The example config uses `gemma-4-26B-A4B-it-uncensored-Q4_K_M.gguf` with `mmproj-gemma-4-26B-A4B-it-Q8_0.gguf`, alias `gemma4-26b`.
@@ -42,10 +42,12 @@ The default prompts and tools are in Turkish; you can change the prompts and per
 
 ### 1. Get the code and install dependencies
 
+For an existing bot, follow [SQLite upgrade and backups](#sqlite-upgrade-and-backups). For a new installation, clone the branch that includes SQLite and model profiles.
+
 ```bash
-git clone https://github.com/tr1ckyv2/ai-wa-api.git
+git clone --branch codex/sqlite-models https://github.com/tr1ckyv2/ai-wa-api.git
 cd ai-wa-api
-npm install
+npm ci
 ```
 
 ### 2. Install and start llama-server
@@ -186,7 +188,7 @@ npm run doctor
 
 The doctor prints `OK`, `WARN` and `FAIL` lines and exits with code 1 when a check fails. It checks:
 
-- Node.js version and installed dependencies.
+- Node.js, dependencies, SQLite and FTS5 support. If the database exists, the doctor checks the active model profile and reads the search index.
 - `config.json`: valid JSON, required fields, prompts, empty allow lists, `opIds` inside `allowedIds`, `opChatIds`, and PC tool state.
 - Admin panel: when `adminEnabled` is `true`, checks that `adminToken` is not empty, that `adminPort` is valid (1-65535, default 8787), and that the panel answers on `http://127.0.0.1:<port>`. When off, it reports that the panel is off.
 - llama-server: `/health`, the model alias in `/v1/models`, and the model file path from `/props` (or `--model <path>`).
@@ -196,7 +198,7 @@ Use `node doctor.js --config <file>` to check another config file and `node doct
 
 ## CPU performance and measurement
 
-Existing `config.json` settings take precedence. To shorten the old wait, change `"mergeDelayMs": 1500` to `350` and restart the bot. When a normal chat exceeds the recent history limit, it drops two complete turns where possible. The full history remains in `arsiv.json`.
+Existing `config.json` settings take precedence. To shorten the old wait, change `"mergeDelayMs": 1500` to `350` and restart the bot. When a normal chat exceeds the recent history limit, it drops two complete turns where possible. The full history remains in `memory.sqlite`.
 
 Replies no longer wait for a slot save. When idle, the bot prepares the next prompt if needed and saves the latest slot. A new request interrupts background generation. Partial caches are discarded. Switching chats saves a dirty slot before restoring the next one. If you force a shutdown before a save, the server can recompute the missing prefix from chat history.
 
@@ -207,6 +209,28 @@ The bot remembers the last 2048 accepted message IDs in memory. A redelivered no
 The command tests 4, 5, 6, 8 and 12 threads up to the available CPU count, with three repetitions per test. Generation threads are limited to the CPUs in the `-C` mask (`0x555` by default: six physical cores); prompt threads are limited to the CPUs in the batch mask (`-Cb 0xFFF`: twelve). Set `CPU_MASK` and `BATCH_CPU_MASK` to match another CPU layout. It selects separate thread counts for prompt processing and generation, then compares `-b` and `-ub` combinations. The results, both masks included, go to a local `llama-cpu.json`. Both `start-llama.cmd` and `start-llama-hidden.vbs` use a matching profile on the next launch, or the same defaults when it is missing. The profile applies `-ngl 0`. Rename the file to return to GPU or default settings. The model, 16384 context and single slot are unchanged.
 
 The admin Status tab and `[perf]` lines in `bot.log` show timings for the latest model reply. `totalMs` spans the first message through completion of the WhatsApp send attempt. `queueMs` covers the shared model queue and `slotMs` covers waiting for and switching slots. `promptMs`, `predictedMs`, `tokensPerSecond` and `cachedTokens` use server timings across all model calls in the turn. Missing values appear as a dash in the panel. Compare the same prompts in the same warm chat to evaluate real performance.
+
+## SQLite upgrade and backups
+
+Stop the bot. **Copy** any existing `config.json`, `memory.json`, `arsiv.json`, `hafiza-ozet-*.txt` and `hafiza-bekleyen-*.json` files to a secure folder. Leave the originals in place for the import. Run these commands in your existing project folder.
+
+```powershell
+git fetch origin
+git switch codex/sqlite-models
+git pull --ff-only origin codex/sqlite-models
+npm ci
+npm start
+```
+
+On first start, `memory-store.js` imports messages, summaries and pending messages into `memory.sqlite` in one transaction. Indexing a large archive can take time. Invalid data rolls back the import. Fix the file named in the error and start again.
+
+**Verify the migration.** With the bot and llama-server running, open a second terminal in the project folder and run `npm run doctor`. Send `.durum` in WhatsApp to check the chat’s archive count. If the [admin panel](#admin-panel-optional) is enabled, look up an older message in **Memory**.
+
+**Protect the old files.** After migration, the bot writes new messages only to SQLite. If you switch back to a previous release, those messages will be absent from the old JSON files. Clearing a chat with `.hafiza sil` or the panel leaves old files and logs intact. Once you verify the import, move the legacy memory files out of the project folder to a secure location. Deleting the database while those files are present will reimport old messages on the next start.
+
+**To back up SQLite**, stop the bot and copy `memory.sqlite` together with any `memory.sqlite-wal` and `memory.sqlite-shm` files. They contain private messages in plain text.
+
+**To measure search and write times**, run `npm run bench:memory`. The `scripts/bench-memory.mjs` script imports 100,000 synthetic messages in a temporary folder and leaves the real archive untouched. It reports the median and 95th percentile (`p95`) in milliseconds over 51 samples per operation. For model generation speed, see [CPU performance and measurement](#cpu-performance-and-measurement).
 
 ## Admin panel (optional)
 
@@ -229,7 +253,26 @@ The admin panel is off by default. It is an optional local module (`admin.js`) t
 3. Restart the bot. The log shows `texts.logs.adminReady` (default: `Yonetim arayuzu hazir: http://127.0.0.1:8787`).
 4. Open `http://127.0.0.1:8787` on the same computer and enter the token.
 
-The panel is in English by default; the language selector at the top right switches it to Turkish. API error messages follow the selected language. The panel has **Status** (WhatsApp connection, model, queue, memory counts), **Chats** (recent/archive counts and last message; **Clear memory** asks you to click **Confirm delete**, then deletes that chat's recent memory, archive, summary and cached slot), **Logs** (last lines of `bot.log`) and **Settings** (edit `config.json`; saving writes a backup to `config.json.bak`, then click **Restart bot** to apply changes). **Restart bot** at the top asks for a second click (**Confirm restart**), restarts the bot and waits until it answers again. Under systemd or launchd the service starts the bot again; when you run `node index.js` directly, the bot starts a new process with the same command and exits the old one. The API uses `Authorization: Bearer <token>`; for example `curl -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:8787/api/status`. For remote access, use an SSH tunnel instead of exposing the port. If `adminEnabled` is `true` and `adminToken` is empty, the bot does not start the panel and writes `texts.logs.adminNoToken`.
+Use the language selector at the top right to switch the panel and API errors between English and Turkish.
+
+- **Status** shows the last 30 reply times, generation speed, queue, SQLite size and KV counters. A memory hit means the bot reused the same chat slot. The server reports actual token reuse in `cachedTokens`.
+- **Chats** shows message counts and the latest message. Confirming **Clear memory** deletes the selected chat's recent messages, archive, summary, pending messages and slot files across all profiles.
+- **Memory** searches one chat or the whole archive. All words of three or more characters must match. Leave the query empty to browse the latest messages. Each page contains up to 40 results.
+- **Models** lets you add a local profile, check connectivity, switch models and clear the active profile's KV files.
+- **Logs** shows the latest lines from `bot.log`.
+- **Settings** backs up the previous `config.json` to `config.json.bak` when saving. Click **Restart bot** and confirm to apply changes. Under systemd or launchd the service restarts the bot. When started manually, the bot launches a new process with the same command.
+
+The API expects `Authorization: Bearer <token>`. To check status, run `curl -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:8787/api/status`. Use an SSH tunnel for remote access. An empty token prevents startup of the panel and logs `texts.logs.adminNoToken`.
+
+### Model profiles and KV cache
+
+1. Start the target model with llama-server. The panel connects to a running server. llama-server handles GGUF loading and RAM usage. To run one large model at a time on 32 GB RAM, stop the previous server before starting the next one.
+2. Under **Models → Add profile**, enter a name and a local server URL such as `http://127.0.0.1:8081`. Leave off the `/v1` path. Click **Find models** to list aliases from `/v1/models`.
+3. Select an alias and click **Save profile**. On the saved profile, click **Check**, then **Activate**. Switching waits for the current reply to finish. The previous selection stays active if the endpoint is unreachable or the alias is missing.
+
+One profile is active at a time. All profiles share chat history. The `models.js` module saves your selection in SQLite so it persists across restarts. To edit or remove a custom profile that is currently active, switch to another profile first. Edit the default profile in **Settings**. To return to the default model, start its server and activate the `config.json` profile under **Models**.
+
+Enable slot files only for a single slot (`-np 1`) with the same `--slot-save-path` and `slotDir`. This option starts off for added profiles. Files are isolated by profile, server URL and alias. Unsupported slot APIs pause disk requests for 60 seconds. Clear the profile's KV files if you replace the GGUF behind an existing alias.
 
 ## Chat commands
 
@@ -243,7 +286,7 @@ The command replies can be changed in `config.json` under `texts.commands` (and 
 
 ## Tests and CI
 
-The repository includes basic smoke tests (`test/smoke.test.mjs`) that use a fake local LLM server. Tests also cover cache maintenance and CPU profile selection with fixture results (`test/optimize.test.mjs`) and the web cache (`test/web.test.mjs`). They need no model, GPU or WhatsApp account. Documentation consistency checks live in `scripts/check-docs.mjs`.
+The repository includes basic smoke tests (`test/smoke.test.mjs`) that use a fake local LLM server. Tests also cover cache maintenance and CPU profile selection with fixture results (`test/optimize.test.mjs`) and the web cache (`test/web.test.mjs`). They need no model, GPU or WhatsApp account. Documentation consistency checks live in `scripts/check-docs.mjs`. SQLite migration, search and model profiles are covered in `test/memory.test.mjs`.
 
 ```bash
 npm install
@@ -283,15 +326,15 @@ WhatsApp message (starts with ".")
 index.js (Baileys) ── tag message ([Owner]/[Op] in OP chat)
         |
         v
-llama-server /v1/chat/completions  <── memory.json + arsiv.json + summary
+llama-server /v1/chat/completions  <── memory.sqlite
         |
         v
 reply quoted to the original message (text and optional screenshot)
 ```
 
-- Each chat has its own history in `memory.json`. Long chats are also saved to `arsiv.json`.
-- In the OP chat, old messages that leave the recent window are summarized into `hafiza-ozet-<id>.txt` and injected into the system prompt.
-- The bot saves the llama.cpp slot state per contact in `slotDir` and restores it before the next message. This keeps replies fast on CPU.
+- Each turn writes the new messages and recent chat window in one SQLite transaction. The archive stays on disk.
+- The OP summary is included in the system prompt. Automatic recall searches only that chat and excludes its recent window.
+- With slot saves enabled, the bot keeps per-contact, per-model KV files under `slotDir`.
 - If a reply is too similar to a recent reply, the bot asks the model to rewrite it once.
 
 ## Files created at runtime
@@ -301,10 +344,8 @@ reply quoted to the original message (text and optional screenshot)
 | `auth/` | WhatsApp login session. Keep it private. |
 | `config.json` | Your settings. Not in git. |
 | `config.json.bak` | Backup of the previous config (setup wizard and admin panel save). |
-| `memory.json` | Recent message history per chat. |
-| `arsiv.json` | Full message archive. |
-| `hafiza-ozet-*.txt` | Rolling summary for the OP chat. |
-| `hafiza-bekleyen-*.json` | Messages waiting to be summarized. |
+| `memory.sqlite` | Messages, search index, summaries, pending messages, model profiles and selection. |
+| `memory.sqlite-wal`, `memory.sqlite-shm` | SQLite write-ahead log and shared memory. |
 | `bot.log` | Log file. |
 | `qr.png` | Temporary QR code for linking. |
 | `slot-cache` files (`slotDir`) | llama.cpp KV cache files. |
@@ -371,14 +412,14 @@ All of these are ignored by `.gitignore`. Never commit `config.json`, `auth/` or
 - **Persona**: edit `systemPrompt`, `opSystemPrompt`, `selfSystemPrompt` and `opTurnNote`.
 - **Weather default location**: if a weather question has no city name, `web.js` uses Istanbul. Change `DEFAULT_PLACE` in `web.js`.
 - **Reply length**: change `maxReplyTokens`. The prompts also ask for short replies.
-- **Model**: change `model` in `config.json` and the `--alias` / `-m` values in the start script.
-- **Clear slot cache**: if you change the model or the system prompts and replies look wrong or the bot hangs at startup, stop the bot, delete the files in `slotDir` (`slot-*.bin`, `warmup.bin`) and start it again. The cache is rebuilt.
+- **To change the default model**, set `-m` in the start script to the GGUF file. Match `--alias` to `model` in `config.json`. If another profile is active, switch back to the default in [Models](#model-profiles-and-kv-cache).
+- **KV cache** can be cleared for the active profile from Models. If the panel is unavailable, stop the bot, remove `slot-*.bin` and `warmup-*.bin` in `slotDir`, then restart. The legacy `warmup.bin` is unused.
 
 ## Troubleshooting
 
 The log lines below are the default Turkish texts. If you changed `texts.logs` in `config.json` (for example with `config.example.en.json`), your log text is different; the key in parentheses shows which entry to look for.
 
-- **The bot replies but the model is slow**: first replies after a prompt or history change are slower. Watch `bot.log` for the warm-up line (`texts.logs.warmupDone`, default `Model isindi`) and the loaded-memory line (`texts.logs.slotLoaded`, default `... hafizasi yuklendi ...`). On CPU, use a smaller model or more threads (`-t`).
+- If the first reply is slow, check **model warm-up**. A change to the system prompt or chat history can increase the time to the first reply. Watch `bot.log` for the warm-up line (`texts.logs.warmupDone`, default `Model isindi`) and the loaded-memory line (`texts.logs.slotLoaded`, default `... hafizasi yuklendi ...`). On Windows, use the [CPU benchmark](#cpu-performance-and-measurement) to select thread counts.
 - **LLM error in the log (`texts.logs.llmError`, default `LLM hatasi`)**: llama-server is not running, not ready, or `serverUrl`/`model` is wrong. Check `http://127.0.0.1:8080/health` and the llama-server console. On a timeout, look for the `texts.logs.llmTimeout` line; the bot sends `texts.replies.llmFailed` as the reply.
 - **QR code does not appear**: delete the `auth/` folder and start the bot again. Scan the new `qr.png`.
 - **Session logged out (`texts.logs.loggedOut`, default includes `loggedOut`)**: the WhatsApp session was removed from the phone. Delete `auth/`, restart, and link the device again.

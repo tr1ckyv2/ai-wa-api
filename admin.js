@@ -1,4 +1,4 @@
-// Optional local admin panel: status, chats, logs and config editing over HTTP.
+// Optional local admin panel: performance, chats, memory, models, logs and config editing over HTTP.
 // It listens only on 127.0.0.1 and every /api request needs the adminToken as a Bearer token.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -10,6 +10,12 @@ const MAX_BODY_BYTES = 512 * 1024;
 
 const ADMIN_MESSAGES = {
   en: {
+    badModel: 'Enter a name, an alias and a local HTTP(S) server URL without a path.',
+    modelMissing: 'Profile not found.',
+    modelLocked: 'Switch models before editing. Edit the default in Settings.',
+    modelOffline: 'Cannot reach the model list on this server.',
+    wrongAlias: 'The server does not list this alias.',
+    invalidSearch: 'Enter a valid chat and a search under 257 characters.',
     forbiddenHost: 'Forbidden host.',
     notFound: 'Not found.',
     unauthorized: 'Unauthorized.',
@@ -30,6 +36,12 @@ const ADMIN_MESSAGES = {
     adminTokenRequired: '"adminToken" is required when "adminEnabled" is true.',
   },
   tr: {
+    badModel: 'Ad, model takma adı ve yol içermeyen yerel HTTP(S) sunucu adresi girin.',
+    modelMissing: 'Profil bulunamadı.',
+    modelLocked: 'Önce başka bir modele geçin. Varsayılan profili Ayarlar bölümünden düzenleyin.',
+    modelOffline: 'Sunucunun model listesine ulaşılamadı.',
+    wrongAlias: 'Bu takma ad sunucunun model listesinde yok.',
+    invalidSearch: 'Geçerli bir sohbet ve en fazla 256 karakterlik bir arama girin.',
     forbiddenHost: 'Bu Host başlığına izin verilmiyor.',
     notFound: 'Bulunamadı.',
     unauthorized: 'Yetkisiz.',
@@ -175,18 +187,17 @@ const PAGE = `<!doctype html>
 <title>ai-wa-api admin</title>
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f4f6f8; color: #17212b; }
-  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 48px; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
-  h1 { font-size: 22px; margin: 0; }
-  h2 { font-size: 16px; margin: 0 0 12px; }
-  section { background: #fff; border: 1px solid #dbe2ea; border-radius: 10px; padding: 16px; }
-  nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  body { margin: 0; font: 14px system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f2f5f7; color: #132d36; }
+  main { max-width: 1110px; margin: 0 auto; padding: 32px 16px 48px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+  h1 { display:flex; gap:10px; align-items:center; letter-spacing:-.6px; font-size:21px; margin:0; }
+  h2 { font-size:18px; margin: 4px 0 16px; }
+  section { background: #fff; border: 1px solid #dbe2ea; box-shadow: 0 5px 25px #18344106; border-radius: 16px; padding: 22px; }
+  nav { display: flex; flex-wrap: wrap; border-bottom:1px solid #cfdde0; gap:3px; margin-bottom: 16px; }
   button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #b8c4d2; background: #fff; color: #17212b; cursor: pointer; }
   button:hover { background: #eef3f8; }
-  button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
-  button.primary:hover { background: #1a5fd0; }
-  button.active { background: #17212b; border-color: #17212b; color: #fff; }
+  button.primary { background: #087464; border-color: #087464; color: #fff; }
+  button.primary:hover { background: #075c50; }
   button.small { padding: 4px 10px; font-size: 13px; }
   button.danger { border-color: #e3a8a8; color: #b42318; }
   button.danger:hover { background: #fff1f0; }
@@ -197,7 +208,7 @@ const PAGE = `<!doctype html>
   .muted { color: #5b6b7d; font-size: 13px; }
   .error { color: #b42318; min-height: 1.2em; margin: 10px 0 0; }
   .ok { color: #067647; min-height: 1.2em; margin: 10px 0 0; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table { font-variant-numeric: tabular-nums; width: 100%; border-collapse: collapse; font-size: 14px; }
   th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e6ecf2; vertical-align: top; }
   th { color: #5b6b7d; font-weight: 600; }
   td:first-child { white-space: nowrap; }
@@ -207,13 +218,61 @@ const PAGE = `<!doctype html>
   .header-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .lang-picker { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #5b6b7d; }
   select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid #b8c4d2; background: #fff; color: #17212b; }
+  h1 svg { background:#0f7666; border-radius:11px; padding:6px; }
+  #login { max-width:460px; margin:10vh auto; padding:30px; }
+  #login input { flex:1; min-width:120px; }
+  #panel { padding: 0; background:none; border:0; box-shadow:none; }
+  #panel > div[id^=view-] { background:white; border-radius:16px; padding:24px; border:1px solid #dde6e9; }
+  #panel > #view-status { padding:0; background:none; border:0; }
+  nav button, nav button.active { background:transparent; border:none; border-bottom:3px solid transparent; padding:12px 15px; border-radius:0; font-weight:600; color:#516774; }
+  nav button.active { color:#087464; border-color:#087464; }
+  button:disabled { opacity:.55; cursor:wait; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline:3px solid #21bfab66; outline-offset:2px; }
+  input[type=text],input[type=search],input[type=url] { font:inherit; padding:9px 10px; border-radius:8px; border:1px solid #bacbd2; min-width:0; width:100%; }
+  .metrics,.split { display:grid; gap:14px; margin-bottom:16px; grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .split { grid-template-columns:minmax(0,1.6fr) minmax(270px,1fr); }
+  .tile { background:#fff; padding:18px; border-radius:14px; border:1px solid #dce5e8; overflow-wrap:anywhere; }
+  .tile strong { font-variant-numeric:tabular-nums; display:block; font-size:26px; letter-spacing:-.8px; margin-top:6px; }
+  .tile.accent { color:#effffb; background:#103e42; border-color:#103e42; }
+  .tile.accent .muted { color:#b4e5da; }
+  .chart { display:flex; align-items:flex-end; height:116px; gap:4px; background:repeating-linear-gradient(0deg,#edf2f5 0 1px,transparent 1px 38px); }
+  .chart i { flex:1; max-width:32px; background:#1c9c88; border-radius:4px 4px 0 0; min-height:3px; }
+  .chart .muted { align-self:center; margin:auto; background:white; padding:6px; }
+  .pill { display:inline-flex; background:#dcf7ee; border-radius:20px; color:#08624f; font-size:12px; font-weight:650; padding:5px 10px; }
+  .pill.off { background:#eef2f5; color:#536775; }
+  .spread { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+  .entry { border-top:1px solid #e2ebee; padding:16px 0; overflow-wrap:anywhere; }
+  .entry .row { margin:0; }
+  .entry .muted { margin-top:6px; }
+  .entry p { white-space:pre-wrap; line-height:1.6; margin:6px 0; }
+  #profile-fields { background:#f2f7f7; padding:16px; border-radius:12px; align-items:end; }
+  #profile-fields label { flex:1 1 180px; display:grid; gap:6px; font-size:13px; }
+  #profile-fields .check { display:block; flex-basis:100%; }
+  #search-form { margin-bottom:16px; }
+  #query { flex:1 1 200px; }
+  #scope { max-width:100%; }
+  #view-chats { overflow-x:auto; }
+  td { overflow-wrap:anywhere; padding:10px 4px; }
+  .tile td:last-child { text-align:right; font-weight:600; }
+  .tile td:first-child { color:#526b79; white-space:normal; }
+  #restart-status:empty, #models-note:empty { display:none; }
+  @media (max-width:750px) {
+    main { padding:16px 10px; }
+    #panel > div[id^=view-],.tile { padding:14px; }
+    .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .split { grid-template-columns:minmax(0,1fr); }
+    nav button,nav button.active { padding:10px 8px; }
+    .header-actions { gap:5px; }
+    .tile strong { font-size:22px; }
+    #login { margin:6vh auto; }
+  }
   .hidden { display: none !important; }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>ai-wa-api admin</h1>
+    <h1><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 17L3 21l6-2h8a4 4 0 0 0 4-4V7a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v6q0 3 2 4Z"/><path d="M8 11v2m4-6v8m4-6v4"/></svg>ai-wa-api admin</h1>
     <div class="header-actions">
       <label class="lang-picker" for="lang">
         <span data-i18n="language">Language</span>
@@ -241,20 +300,31 @@ const PAGE = `<!doctype html>
     <nav id="tabs">
       <button type="button" data-tab="status" class="active" data-i18n="tabStatus">Status</button>
       <button type="button" data-tab="chats" data-i18n="tabChats">Chats</button>
+      <button type="button" data-tab="memory" data-i18n="memory">Memory</button>
+      <button type="button" data-tab="models" data-i18n="models">Models</button>
       <button type="button" data-tab="logs" data-i18n="tabLogs">Logs</button>
       <button type="button" data-tab="settings" data-i18n="tabSettings">Settings</button>
     </nav>
     <p id="restart-status" class="muted"></p>
 
     <div id="view-status">
-      <h2 data-i18n="statusTitle">Status</h2>
-      <table><tbody id="status-body"></tbody></table>
+      <div class="spread"><h2 data-i18n="statusTitle">Status</h2><span id="wa-state" class="pill"></span></div>
+      <div id="metrics" class="metrics"></div>
+      <div class="split">
+        <div class="tile">
+          <div class="spread"><b data-i18n="trend">Recent responses</b><span class="muted" id="range"></span></div>
+          <div class="chart" id="chart"></div>
+          <p class="muted" data-i18n="trendHint"></p>
+        </div>
+        <div class="tile"><b>KV cache</b><table><tbody id="kv-body"></tbody></table></div>
+      </div>
+      <div class="tile"><table><tbody id="status-body"></tbody></table></div>
       <p class="muted" id="status-note"></p>
     </div>
 
     <div id="view-chats" class="hidden">
       <h2 data-i18n="chatsTitle">Chats</h2>
-      <p class="muted" data-i18n-html="chatsHint">List from <code>memory.json</code> and <code>arsiv.json</code>. <strong>Clear memory</strong> deletes the chat's recent memory, archive, summary and cached slot after you confirm with a second click.</p>
+      <p class="muted" data-i18n-html="chatsHint">SQLite · <code>memory.sqlite</code>. <strong>Clear memory</strong> deletes the chat's recent memory, archive, summary and cached slot after you confirm with a second click.</p>
       <table>
         <thead><tr><th data-i18n="thChat">Chat</th><th data-i18n="thRecent">Recent</th><th data-i18n="thArchive">Archive</th><th data-i18n="thLast">Last message</th><th data-i18n="thActions">Actions</th></tr></thead>
         <tbody id="chats-body"></tbody>
@@ -262,6 +332,33 @@ const PAGE = `<!doctype html>
       <p class="muted" id="chats-note"></p>
     </div>
 
+    <div id="view-memory" class="hidden">
+      <h2 data-i18n="memory"></h2>
+      <form id="search-form">
+        <select id="scope" aria-label="Chat"></select>
+        <input id="query" type="search" maxlength="256" autocomplete="off" data-i18n-placeholder="queryHint" aria-label="Search">
+        <button type="submit" class="primary" data-i18n="search"></button>
+      </form>
+      <p class="muted" id="memory-note" role="status"></p>
+      <div id="results"></div>
+      <button type="button" class="hidden" id="older" data-i18n="older"></button>
+    </div>
+    <div id="view-models" class="hidden">
+      <div class="spread"><h2 data-i18n="models"></h2><button class="primary" type="button" id="new-model" data-i18n="addModel"></button></div>
+      <p class="muted" data-i18n="modelHint"></p>
+      <form class="hidden" id="profile-fields">
+        <label><span data-i18n="name"></span><input type="text" id="profile-name" maxlength="80" required></label>
+        <label><span data-i18n="endpoint"></span><input type="url" id="endpoint" maxlength="256" required value="http://127.0.0.1:8080"></label>
+        <button id="discover" type="button" data-i18n="discover"></button>
+        <label><span data-i18n="alias"></span><input type="text" id="alias" list="aliases" maxlength="256" required></label>
+        <datalist id="aliases"></datalist>
+        <label class="check"><input type="checkbox" id="use-cache"> <span data-i18n="useCache"></span></label>
+        <button class="primary" type="submit" data-i18n="saveProfile"></button>
+        <button id="cancel-profile" type="button" data-i18n="cancel"></button>
+      </form>
+      <p id="models-note" role="status"></p>
+      <div id="profiles"></div>
+    </div>
     <div id="view-logs" class="hidden">
       <h2 data-i18n="logsTitle">Logs</h2>
       <div class="row">
@@ -309,13 +406,54 @@ const PAGE = `<!doctype html>
       loginHint: 'Enter the <code>adminToken</code> value from <code>config.json</code>. The panel listens only on 127.0.0.1.',
       tokenPlaceholder: 'Admin token',
       loginButton: 'Log in',
+      models: "Models",
+      memory: "Memory",
+      search: "Search",
+      older: "Load older messages",
+      queryHint: "Search messages (3+ letters per word)",
+      allChats: "All chats",
+      none: "No matching messages",
+      found: "{n} messages shown",
+      imported: "Imported",
+      trend: "Response time",
+      trendHint: "Up to 30 recent replies, oldest first. Hover for details.",
+      waiting: "Waiting for the first reply",
+      latency: "Last reply",
+      stored: "Archived messages",
+      avg: "Mean",
+      kvHits: "Memory hits / disk restores",
+      kvSaves: "Saves / misses",
+      kvErrors: "I/O errors",
+      diskState: "Slot files",
+      paused: "Retry in {seconds} s",
+      name: "Profile name",
+      alias: "Model alias",
+      discover: "Find models",
+      discovered: "{n} aliases found. Select one in the Model alias field.",
+      endpoint: "Local server URL",
+      addModel: "Add profile",
+      saveProfile: "Save profile",
+      cancel: "Cancel",
+      check: "Check",
+      activate: "Activate",
+      edit: "Edit",
+      remove: "Remove",
+      reset: "Clear KV files",
+      active: "Active",
+      working: "Please wait…",
+      modelHint: "Start the local server first. Switching checks /v1/models and keeps chat history. The selection persists across restarts.",
+      useCache: "Save slot files (single slot with the configured slotDir)",
+      checked: "Alias available · {ms} ms",
+      done: "Changes applied.",
+      confirmReset: "Delete the active model’s KV files? Chat history will be kept.",
+      confirmRemove: "Remove this profile?",
       tabStatus: 'Status',
       tabChats: 'Chats',
       tabLogs: 'Logs',
       tabSettings: 'Settings',
       statusTitle: 'Status',
       chatsTitle: 'Chats',
-      chatsHint: "List from <code>memory.json</code> and <code>arsiv.json</code>. <strong>Clear memory</strong> deletes the chat's recent memory, archive, summary and cached slot after you confirm with a second click.",
+      chatsHint: "SQLite · <code>memory.sqlite</code>. <strong>Clear memory</strong> deletes the chat's recent memory, archive, summary and cached slot after you confirm with a second click.",
       thChat: 'Chat',
       thRecent: 'Recent',
       thArchive: 'Archive',
@@ -370,24 +508,7 @@ const PAGE = `<!doctype html>
       clearConfirmNote: 'Click "Confirm delete" again to delete the memory and archive of {jid}.',
       cleared: 'Memory and archive deleted for {jid}.',
       couldNotClear: 'Could not clear: {error}',
-      forbiddenHost: 'Forbidden host.',
-      notFound: 'Not found.',
-      unauthorized: 'Unauthorized.',
-      bodyTooLarge: 'Request body is too large.',
-      invalidChatId: 'Invalid chat ID.',
-      clearNotAvailable: 'Clearing chat memory is not available.',
-      restartNotAvailable: 'Restarting is not available.',
-      bodyNotJson: 'Body is not valid JSON.',
-      serverError: 'Server error.',
-      serverErrorDetail: 'Server error: {error}',
-      configNotObject: 'Config must be a JSON object.',
-      keyMustBeString: '"{key}" must be a string.',
-      keyRequiredString: '"{key}" is required and must be a non-empty string.',
-      ownerMustBeObject: '"owner" must be an object.',
-      keyMustBeArray: '"{key}" must be an array.',
-      keyMustBeBoolean: '"{key}" must be true or false.',
-      adminPortInvalid: '"adminPort" must be an integer between 0 and 65535.',
-      adminTokenRequired: '"adminToken" is required when "adminEnabled" is true.'
+      ...${JSON.stringify(ADMIN_MESSAGES.en)}
     },
     tr: {
       language: 'Dil',
@@ -397,13 +518,54 @@ const PAGE = `<!doctype html>
       loginHint: '<code>config.json</code> dosyasındaki <code>adminToken</code> değerini gir. Panel yalnızca 127.0.0.1 üzerinde dinler.',
       tokenPlaceholder: 'Yönetici tokenı',
       loginButton: 'Giriş yap',
+      models: "Modeller",
+      memory: "Hafıza",
+      search: "Ara",
+      older: "Daha eski mesajlar",
+      queryHint: "Mesaj ara (kelime başına en az 3 harf)",
+      allChats: "Tüm sohbetler",
+      none: "Eşleşen mesaj yok",
+      found: "{n} mesaj gösteriliyor",
+      imported: "Aktarıldı",
+      trend: "Yanıt süresi",
+      trendHint: "Son 30 yanıt eskiden yeniye sıralanır. Süre için çubuğun üzerine gelin.",
+      waiting: "İlk yanıt bekleniyor",
+      latency: "Son yanıt",
+      stored: "Arşivdeki mesaj",
+      avg: "Ortalama",
+      kvHits: "RAM isabeti / diskten yükleme",
+      kvSaves: "Kayıt / isabetsiz arama",
+      kvErrors: "Disk veya sunucu hatası",
+      diskState: "Slot dosyaları",
+      paused: "{seconds} sn sonra yeniden denenecek",
+      name: "Profil adı",
+      alias: "Model takma adı",
+      discover: "Modelleri bul",
+      discovered: "{n} takma ad bulundu. Model takma adı alanından seçin.",
+      endpoint: "Yerel sunucu adresi",
+      addModel: "Profil ekle",
+      saveProfile: "Profili kaydet",
+      cancel: "Vazgeç",
+      check: "Kontrol et",
+      activate: "Etkinleştir",
+      edit: "Düzenle",
+      remove: "Kaldır",
+      reset: "KV dosyalarını temizle",
+      active: "Etkin",
+      working: "İşlem sürüyor…",
+      modelHint: "Önce yerel sunucuyu başlatın. Geçişte /v1/models denetlenir ve sohbet geçmişi korunur. Seçim yeniden başlatmada da geçerlidir.",
+      useCache: "Slotları diske yaz (yapılandırılmış slotDir ile tek slot)",
+      checked: "Takma ad bulundu · {ms} ms",
+      done: "Değişiklikler uygulandı.",
+      confirmReset: "Etkin modelin KV dosyaları silinsin mi? Sohbet geçmişi korunur.",
+      confirmRemove: "Bu profil kaldırılsın mı?",
       tabStatus: 'Durum',
       tabChats: 'Sohbetler',
       tabLogs: 'Loglar',
       tabSettings: 'Ayarlar',
       statusTitle: 'Durum',
       chatsTitle: 'Sohbetler',
-      chatsHint: '<code>memory.json</code> ve <code>arsiv.json</code> listesi. <strong>Hafızayı sil</strong>, ikinci tıklamayla onayladıktan sonra sohbetin son hafızasını, arşivini, özetini ve kayıtlı slot önbelleğini siler.',
+      chatsHint: 'SQLite · <code>memory.sqlite</code>. <strong>Hafızayı sil</strong>, ikinci tıklamayla onayladıktan sonra sohbetin son hafızasını, arşivini, özetini ve kayıtlı slot önbelleğini siler.',
       thChat: 'Sohbet',
       thRecent: 'Son',
       thArchive: 'Arşiv',
@@ -458,24 +620,7 @@ const PAGE = `<!doctype html>
       clearConfirmNote: '{jid} sohbetinin hafızasını ve arşivini silmek için "Silmeyi onayla" düğmesine tekrar bas.',
       cleared: '{jid} için hafıza ve arşiv silindi.',
       couldNotClear: 'Silinemedi: {error}',
-      forbiddenHost: 'Bu Host başlığına izin verilmiyor.',
-      notFound: 'Bulunamadı.',
-      unauthorized: 'Yetkisiz.',
-      bodyTooLarge: 'İstek gövdesi çok büyük.',
-      invalidChatId: 'Geçersiz sohbet kimliği.',
-      clearNotAvailable: 'Sohbet hafızasını silme kullanılamıyor.',
-      restartNotAvailable: 'Yeniden başlatma kullanılamıyor.',
-      bodyNotJson: 'Gövde geçerli JSON değil.',
-      serverError: 'Sunucu hatası.',
-      serverErrorDetail: 'Sunucu hatası: {error}',
-      configNotObject: 'Ayar bir JSON nesnesi olmalı.',
-      keyMustBeString: '"{key}" bir metin olmalı.',
-      keyRequiredString: '"{key}" gerekli ve boş olmayan bir metin olmalı.',
-      ownerMustBeObject: '"owner" bir nesne olmalı.',
-      keyMustBeArray: '"{key}" bir dizi olmalı.',
-      keyMustBeBoolean: '"{key}" true veya false olmalı.',
-      adminPortInvalid: '"adminPort" 0 ile 65535 arasında bir tam sayı olmalı.',
-      adminTokenRequired: '"adminEnabled" true ise "adminToken" gerekli.'
+      ...${JSON.stringify(ADMIN_MESSAGES.tr)}
     }
   };
 
@@ -558,6 +703,8 @@ const PAGE = `<!doctype html>
     renderNote('restart-status', restartStatusState);
     renderNote('chats-note', chatsNoteState);
     if (settingsMsgState) renderSettingsMessage();
+    if (token && currentTab === 'models') refreshModels();
+    if (token && currentTab === 'memory') openMemory();
     clearArmedJid = null;
     refreshCurrent();
   }
@@ -582,6 +729,11 @@ const PAGE = `<!doctype html>
 
   function showLogin(error) {
     token = '';
+    searchSeq++;
+    $('results').replaceChildren();
+    $('query').value = '';
+    $('settings-text').value = '';
+    $('token').value = '';
     clearArmedJid = null;
     restarting = false;
     restartArmed = false;
@@ -640,6 +792,29 @@ const PAGE = `<!doctype html>
     var s = data.status || {};
     var perf = s.lastPerformance || {};
     function metric(value) { return value == null ? '-' : value; }
+    var kv = s.cache || {}, db = s.database || {}, history = s.recentPerformance || [];
+    $('wa-state').classList.toggle('off', !s.whatsappConnected);
+    $('wa-state').textContent = 'WhatsApp · ' + t(s.whatsappConnected ? 'connected' : 'notConnected');
+    $('metrics').innerHTML = [
+      [t('latency'), perf.totalMs == null ? '—' : (perf.totalMs / 1000).toFixed(2) + ' s'],
+      [t('speed'), metric(perf.tokensPerSecond)], [t('queuedMessages'), s.queuedMessages || 0],
+      [t('stored'), Number(db.messages || 0).toLocaleString(lang)]
+    ].map(function (pair, i) {
+      return '<div class="tile' + (i ? '' : ' accent') + '"><span class="muted">' + esc(pair[0]) +
+        '</span><strong>' + esc(pair[1]) + '</strong></div>';
+    }).join('');
+    var max = Math.max(1, ...history.map(p => p.totalMs));
+    var mean = history.reduce((n,p) => n + p.totalMs, 0) / history.length;
+    $('range').textContent = history.length ? t('avg') + ' ' + Math.round(mean) + ' ms' : '';
+    $('chart').innerHTML = history.map(p => '<i title="' + Number(p.totalMs) + ' ms" style="height:' + (p.totalMs / max * 100) + '%"></i>').join('') ||
+      '<span class="muted">' + t('waiting') + '</span>';
+    rows('kv-body', [
+      [t('diskState'), kv.retryAt > Date.now() ? t('paused', { seconds: Math.ceil((kv.retryAt - Date.now()) / 1000) }) : t(kv.enabled ? 'on' : 'off')],
+      [t('kvHits'), metric(kv.hits) + ' / ' + metric(kv.restores)],
+      [t('kvSaves'), metric(kv.saves) + ' / ' + metric(kv.misses)],
+      [t('kvErrors'), metric(kv.failures)],
+      ['SQLite', ((db.bytes || 0) / 1048576).toFixed(1) + ' MiB']
+    ]);
     rows('status-body', [
       ['WhatsApp', s.whatsappConnected ? t('connected') : t('notConnected')],
       [t('account'), s.whatsappAccount || '-'],
@@ -674,6 +849,133 @@ const PAGE = `<!doctype html>
     }).join('');
     setChatsNote('chatCount', { n: chats.length });
   }
+
+  var searchSeq = 0, cursor = null, searchParams = {};
+  async function openMemory() {
+    try {
+      const data = await api('/api/chats');
+      const selection = $('scope').value;
+      $('scope').innerHTML = '<option value="">' + t('allChats') + '</option>' +
+        data.chats.map(c => '<option value="' + esc(c.jid) + '">' + esc(c.jid) + '</option>').join('');
+      $('scope').value = selection;
+      await searchArchive(false);
+    } catch (e) { $('memory-note').textContent = e.message; }
+  }
+
+  async function searchArchive(more) {
+    const seq = ++searchSeq;
+    if (!more) {
+      cursor = null;
+      searchParams = { query: $('query').value.trim(), jid: $('scope').value };
+      $('results').replaceChildren();
+    }
+    $('older').classList.add('hidden');
+    $('memory-note').textContent = t('working');
+    try {
+      const data = await api('/api/memory/search', { method:'POST', body:JSON.stringify({ ...searchParams, before:cursor }) });
+      if (seq !== searchSeq) return;
+      cursor = data.next;
+      const markup = data.messages.map(m => {
+        const when = m.created ? new Date(m.created).toLocaleString(lang) : t('imported');
+        return '<article class="entry"><div class="spread"><b>' + esc(m.jid) + '</b><span class="muted">' +
+          esc(m.role) + ' · ' + esc(when) + '</span></div><p>' + esc(m.content) + '</p></article>';
+      }).join('');
+      $('results').insertAdjacentHTML('beforeend', markup);
+      const n = $('results').childElementCount;
+      $('memory-note').textContent = n ? t('found', {n}) : t('none');
+      $('older').classList.toggle('hidden', !cursor);
+    } catch (e) { if (seq === searchSeq) $('memory-note').textContent = e.message; }
+  }
+  $('search-form').onsubmit = e => { e.preventDefault(); searchArchive(false); };
+  $('scope').onchange = () => searchArchive(false);
+  $('older').onclick = () => searchArchive(true);
+
+  let profiles = [], editing = null;
+  function editProfile(p) {
+    editing = p && p.id;
+    $('profile-fields').reset();
+    $('aliases').replaceChildren();
+    $('models-note').textContent = '';
+    if (p) {
+      $('profile-name').value = p.name;
+      $('alias').value = p.model;
+      $('endpoint').value = p.serverUrl;
+      $('use-cache').checked = p.cache;
+    }
+    $('profile-fields').classList.remove('hidden');
+    $('profile-name').focus();
+  }
+
+  function renderModels(data) {
+    profiles = data.profiles;
+    $('profiles').innerHTML = profiles.map(p => {
+      const active = p.id === data.active;
+      const ops = active ? ['check', 'reset'] : ['check', 'activate'];
+      if (!active && p.id !== 'default') ops.push('edit', 'remove');
+      const buttons = ops.map(op => '<button class="small ' + (op === 'activate' ? 'primary' : ['remove','reset'].includes(op) ? 'danger' : '') +
+        '" data-action="' + op + '" data-id="' + esc(p.id) + '">' + t(op) + '</button>').join('');
+      return '<div class="entry spread"><div><b>' + esc(p.name) + '</b> ' + (active ? '<span class="pill">' + t('active') + '</span>' : '') +
+        '<div class="muted">' + esc(p.model) + ' · ' + esc(p.serverUrl) + ' · KV ' + t(p.cache ? 'on' : 'off') +
+        '</div></div><div class="row">' + buttons + '</div></div>';
+    }).join('');
+  }
+  async function refreshModels() {
+    try { renderModels(await api('/api/models')); }
+    catch (e) { $('models-note').textContent = e.message; }
+  }
+  async function modelAction(action, input) {
+    const note = $('models-note');
+    const buttons = $('view-models').querySelectorAll('button');
+    buttons.forEach(b => b.disabled = true);
+    note.className = 'muted';
+    note.textContent = t('working');
+    try {
+      const data = await api('/api/models/' + action, {method:'POST', body:JSON.stringify(input)});
+      if (data.profiles) renderModels(data);
+      if (action !== 'check') $('profile-fields').classList.add('hidden');
+      note.className = 'ok';
+      note.textContent = action === 'check' ? data.model + ' · ' + t('checked', data) : t('done');
+    } catch (e) {
+      note.className = 'error';
+      note.textContent = e.message;
+    } finally { buttons.forEach(b => b.disabled = false); }
+  }
+  $('endpoint').oninput = () => $('aliases').replaceChildren();
+  $('discover').onclick = async () => {
+    const serverUrl = $('endpoint').value;
+    const note = $('models-note');
+    $('discover').disabled = true;
+    note.className = 'muted';
+    note.textContent = t('working');
+    try {
+      const { aliases } = await api('/api/models/discover', { method:'POST', body:JSON.stringify({ serverUrl }) });
+      if ($('endpoint').value !== serverUrl) return;
+      $('aliases').replaceChildren(...aliases.map(name => new Option(name, name)));
+      const field = $('alias');
+      if (aliases.length === 1 || !aliases.includes(field.value)) field.value = aliases.length === 1 ? aliases[0] : '';
+      note.textContent = t('discovered', { n: aliases.length });
+      field.focus();
+    } catch (e) {
+      note.className = 'error';
+      note.textContent = e.message;
+    } finally { $('discover').disabled = false; }
+  };
+  $('new-model').onclick = () => editProfile(null);
+  $('cancel-profile').onclick = () => $('profile-fields').classList.add('hidden');
+  $('profile-fields').onsubmit = e => {
+    e.preventDefault();
+    modelAction('save', {id:editing, name:$('profile-name').value, model:$('alias').value,
+      serverUrl:$('endpoint').value, cache:$('use-cache').checked});
+  };
+  $('profiles').onclick = e => {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn) return;
+    const { action, id } = btn.dataset;
+    if (action === 'edit') return editProfile(profiles.find(p => p.id === id));
+    if (action === 'remove' && !confirm(t('confirmRemove'))) return;
+    if (action === 'reset' && !confirm(t('confirmReset'))) return;
+    modelAction(action, {id});
+  };
 
   async function refreshLogs() {
     var data = await api('/api/logs?lines=200');
@@ -714,10 +1016,12 @@ const PAGE = `<!doctype html>
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (btn) {
       btn.classList.toggle('active', btn.getAttribute('data-tab') === name);
     });
-    ['status', 'chats', 'logs', 'settings'].forEach(function (view) {
+    ['status', 'chats', 'models', 'memory', 'logs', 'settings'].forEach(function (view) {
       $('view-' + view).classList.toggle('hidden', view !== name);
     });
-    if (name === 'settings') {
+    if (name === 'memory') openMemory();
+    else if (name === 'models') refreshModels();
+    else if (name === 'settings') {
       loadSettings().catch(function (e) {
         setSettingsMessage({ error: errorInfo(e), kind: 'error' });
       });
@@ -845,6 +1149,9 @@ export function startAdminServer({
   getStatus = () => ({}),
   getChats = () => [],
   clearChat,
+  getModels,
+  manageModel,
+  searchMemory,
   restartBot,
   onLog = () => {},
 } = {}) {
@@ -887,6 +1194,40 @@ export function startAdminServer({
       if (url.pathname === '/api/status' && req.method === 'GET') {
         sendJson(res, 200, { ok: true, status: getStatus() || {} });
         return;
+      }
+      if (url.pathname === '/api/models' && req.method === 'GET' && getModels) {
+        sendJson(res, 200, { ok: true, ...getModels() });
+        return;
+      }
+      const modelRoute = /^\/api\/models\/(save|remove|check|activate|reset|discover)$/.exec(url.pathname);
+      if (req.method === 'POST' && (url.pathname === '/api/memory/search' || modelRoute)) {
+        let input;
+        try {
+          input = JSON.parse(await readBody(req));
+        } catch {
+          sendApiError(res, 400, lang, 'bodyNotJson');
+          return;
+        }
+        if (!input || typeof input !== 'object' || Array.isArray(input)) {
+          sendApiError(res, 400, lang, modelRoute ? 'badModel' : 'invalidSearch');
+          return;
+        }
+        if (modelRoute && manageModel) {
+          const result = await manageModel(modelRoute[1], input);
+          sendJson(res, 200, { ok: true, ...result });
+          return;
+        }
+        if (!modelRoute && searchMemory) {
+          const { query = '', jid = '', before = null } = input;
+          if (typeof query !== 'string' || query.length > 256 || typeof jid !== 'string' || jid.length > 120 ||
+              (before !== null && (!Number.isSafeInteger(before) || before <= 0))) {
+            sendApiError(res, 400, lang, 'invalidSearch');
+            return;
+          }
+          const results = searchMemory({ query, jid, before, limit: 41 });
+          sendJson(res, 200, { ok: true, messages: results.slice(0, 40), next: results.length > 40 ? results[39].id : null });
+          return;
+        }
       }
       if (url.pathname === '/api/chats' && req.method === 'GET') {
         sendJson(res, 200, { ok: true, chats: getChats() || [] });
