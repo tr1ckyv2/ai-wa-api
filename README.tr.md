@@ -22,6 +22,8 @@ Varsayılan komutlar ve araçlar Türkçedir; kişiliği ve üslubu `config.json
   - `recall_memory`: tüm sohbet arşivinde eski detayları arar. OP sohbetinde kullanılır.
   - `pc_run` ve `pc_screenshot` (yalnızca Windows, yalnızca hesap sahibi, **varsayılan olarak kapalı**): PowerShell komutu çalıştırır ve ekran görüntüsü alır; ekran görüntüsü WhatsApp'a fotoğraf olarak gider. Açmak için `config.json` içinde `enablePcTools: true` yap.
 - **SQLite hafızası** her sohbetin son mesajlarını, arşivini ve OP özetini saklar. FTS5 dizini Türkçe kelimeleri arar.
+- **Semantik hafıza** farklı kelimelerle anlatılan benzer konuları yerel bir modelle bulur. [Tek seferlik kurulumu](#yerel-semantik-hafıza) tamamladığında OP sohbetinde ve panelde kullanabilirsin.
+- **Otomatik yedekler** varsayılan olarak her 24 saatte bir alınır. Panelden son yedi SQLite kopyasını görebilirsin.
 - **KV önbelleği**: bot llama.cpp slot durumunu kaydeder ve geri yükler; böylece sistem promptu ve geçmiş her mesajda baştan işlenmez.
 - **Tekrarı önleme**: bot son cevaplarını kontrol eder ve tekrarlanan cevabı bir kez daha yazdırır.
 - **Sohbet komutları**: `.yardim`, `.durum` ve `.hafiza sil` (yalnızca sahip, onay ister).
@@ -45,7 +47,7 @@ Varsayılan komutlar ve araçlar Türkçedir; kişiliği ve üslubu `config.json
 Mevcut bir botu güncelliyorsan [SQLite geçişi ve yedekleme](#sqlite-geçişi-ve-yedekleme) bölümüne geç. Yeni kurulumda SQLite ve model profillerini içeren dalı indir.
 
 ```bash
-git clone --branch codex/sqlite-models https://github.com/tr1ckyv2/ai-wa-api.git
+git clone --branch codex/semantic-memory https://github.com/tr1ckyv2/ai-wa-api.git
 cd ai-wa-api
 npm ci
 ```
@@ -115,6 +117,10 @@ copy config.example.en.json config.json
 | `mergeDelayMs` | Aynı göndericinin mesajlarını birleştirme süresi (varsayılan 350 ms). `0` birleştirmeyi kapatır. Seri mesajlarda ilk mesajdan itibaren en fazla bu sürenin üç katı beklenir. |
 | `slotIdleMs` | Son model yanıtından sonra önbellek bakımı için beklenecek süre (varsayılan 2000 ms). `0` bakımı hemen sıraya alır. |
 | `llmTimeoutMs` | Bir LLM isteği için zaman aşımı (ms, varsayılan 240000 = 4 dakika). Süre dolunca bot yedek cevabı gönderir. |
+| `semanticMemory` | Model kuruluysa yerel aramayı açar (varsayılan `true`). `false` dizinlemeyi ve anlam aramasını durdurur. |
+| `backupIntervalHours` | Otomatik yedekler arasındaki saat sayısı (1–168, varsayılan 24). `0` yalnızca elle yedeklemeye izin verir. |
+| `backupKeep` | Otomatik ve elle alınan yedeklerden saklanacak toplam kopya sayısı (1–90, varsayılan 7). |
+| `streamMetrics` | İlk tokenı ölçmek için yanıt akışını kullanır (varsayılan `true`). Uyumlu olmayan sunucularda `false` yap. |
 | `adminEnabled` | İsteğe bağlı yönetim arayüzünü başlatmak için `true` yap (varsayılan kapalı). Yalnızca `127.0.0.1` üzerinde dinler ve `adminToken` ister. |
 | `adminPort` | Yönetim arayüzünün `127.0.0.1` üzerindeki portu (varsayılan 8787). |
 | `adminToken` | Yönetim arayüzü tokenı. Uzun ve rastgele bir değer kullan, gizli tut. Boşsa arayüz başlamaz. |
@@ -210,14 +216,24 @@ Komut 4, 5, 6, 8 ve 12 iş parçacığını işlemci sınırları içinde üçer
 
 Yönetim panelinin Durum sekmesi ve `bot.log` içindeki `[perf]` satırı son model yanıtını gösterir. `totalMs` ilk mesajdan WhatsApp gönderim işlemi bitene kadar geçen süredir. `queueMs` yalnızca ortak model kuyruğunu, `slotMs` slot bekleme ve değiştirmeyi ölçer. `promptMs`, `predictedMs`, `tokensPerSecond` ve `cachedTokens` sunucunun bildirdiği tüm model turlarını kapsar. Eksik değerler panelde çizgiyle gösterilir. Gerçek kazancı görmek için aynı sohbeti ısınmadan sonra aynı istemlerle karşılaştır.
 
+## Yerel semantik hafıza
+
+Proje dizininde `npm ci` sonrasında bir kez `npm run setup:semantic` çalıştır. `scripts/setup-semantic.mjs`, `curl` ile [çok dilli MiniLM](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2) modelini ve sözcük ayrıştırıcısını indirip dosya özetlerini doğrular. Windows 11’de `curl.exe` hazır gelir. İndirme yaklaşık 130 MiB tutar. Botu yeniden başlat. Bundan sonra anlam araması internete bağlanmadan çalışır.
+
+**Hafıza → Anlam** bölümünde “Arabamı nereye park ettim?” diye ara. Örneğin “Otomobili apartmanın önüne bıraktım” kaydını bulabilirsin. En fazla 40 sonuç benzerlik puanına göre sıralanır. Puan bir olasılık değildir. Birebir kelime araması ve eski mesajlara sayfa sayfa ulaşmak için **Kelime** seçeneğini kullan.
+
+`semantic-worker.js` arşivi en yeni mesajlardan başlayarak ayrı bir CPU iş parçacığında dizinler. Panel kalan mesaj sayısını gösterir. Uzun mesajların ilk 128 tokenı kullanılır. İlk dizinleme büyük arşivlerde uzun sürebilir. İşlem yeniden başlatıldığında kaldığı yerden devam eder. Dizin `memory.sqlite` içindedir ve sohbet silindiğinde ilgili vektörler de silinir.
+
+`semantic.js` OP sohbetindeki hatırlama isteğinde yalnızca aynı sohbetin sonuçlarını kelime aramasıyla birleştirir. Otomatik hatırlama, son mesaj penceresini ve basit selamlaşmaları atlar. Model eksikse veya anlam araması 350 ms içinde bitmezse bot kelime aramasıyla devam eder.
+
 ## SQLite geçişi ve yedekleme
 
 Botu durdur. `config.json`, `memory.json`, `arsiv.json`, `hafiza-ozet-*.txt` ve `hafiza-bekleyen-*.json` dosyalarından mevcut olanları güvenli bir klasöre **kopyala**. Botun aktarım için asıl dosyalara ihtiyacı var. Mevcut proje klasöründe şu komutları çalıştır.
 
 ```powershell
 git fetch origin
-git switch codex/sqlite-models
-git pull --ff-only origin codex/sqlite-models
+git switch codex/semantic-memory
+git pull --ff-only origin codex/semantic-memory
 npm ci
 npm start
 ```
@@ -231,6 +247,17 @@ npm start
 **Yeni yedek almak için** botu durdur. `memory.sqlite` ile varsa `memory.sqlite-wal` ve `memory.sqlite-shm` dosyalarını birlikte kopyala. Bunlar özel mesajları düz metin olarak içerir.
 
 **Arama ve yazma sürelerini ölçmek için** `npm run bench:memory` çalıştır. `scripts/bench-memory.mjs` geçici bir klasöre 100 bin örnek mesaj aktarır ve gerçek arşive dokunmaz. Her işlem için 51 ölçümün medyanını ve 95. yüzdelik değerini (`p95`) milisaniye olarak gösterir. Modelin üretim hızını görmek için [CPU performansı ve ölçüm](#cpu-performansı-ve-ölçüm) bölümüne bak.
+
+### Otomatik yedekleme ve geri yükleme
+
+`backups.js` bot açıldığında yedek yoksa veya zamanı geldiyse ilk kopyayı alır. Bot çalıştığı sürece zamanlama devam eder. **Yedekler → Şimdi yedekle** ile ek kopya alabilirsin. Her başarılı yedek süreyi yeniden başlatır. SQLite kontrolünden geçen yeni kopya hazır olduğunda saklama sınırını aşan en eski kopyalar silinir. Başarısız otomatik yedekler beş dakika sonra yeniden denenir.
+
+`backups/` klasöründeki şifrelenmemiş dosyalar özel mesajları, özetleri, arama dizinlerini ve model profillerini içerir. `config.json`, WhatsApp oturumu, GGUF ve KV dosyaları ayrı kalır. Sohbeti silmek eski yedekleri etkilemez. Disk arızasına karşı bir kopyayı güvenli bir başka diskte sakla.
+
+1. **Yedekler** sekmesinde istediğin tarih için gösterilen komutu kopyala. Panel kapalıysa `backups/` klasöründeki dosya adına bak.
+2. Botu durdur. `memory.sqlite` dosyasını ve varsa `-wal`, `-shm`, `-journal` ek dosyalarını birlikte başka bir klasöre taşı.
+3. Proje dizininden `npm run restore -- DOSYA_ADI.sqlite` çalıştır. Yalnızca dosya adını ver. `scripts/restore.mjs` kopyayı doğrular ve mevcut veritabanının üzerine yazmayı reddeder.
+4. `npm start` ile botu aç. Son mesajları ve etkin profili doğrula. Yedek tarihinden sonraki değişiklikler önceki adımda taşıdığın dosyalarda kalır.
 
 ## Yönetim arayüzü (opsiyonel)
 
@@ -257,12 +284,19 @@ Sağ üstteki dil seçici arayüzü ve API hata mesajlarını Türkçeye çeviri
 
 - **Durum** sekmesinde son 30 yanıtın süresini, üretim hızını, kuyruğu, SQLite boyutunu ve KV sayaçlarını görebilirsin. RAM isabeti, botun aynı sohbetin slotunu kullanmasıdır. Gerçekte kullanılan token sayısını sunucunun bildirdiği `cachedTokens` gösterir.
 - **Sohbetler** sekmesinde mesaj sayıları ve son mesaj görünür. İkinci tıklamayla onayladığında seçili sohbetin geçmişi, arşivi, özeti, bekleyen mesajları ve tüm profillerdeki slot dosyaları silinir.
-- **Hafıza** sekmesinde sohbet seçebilir veya tüm arşivde arayabilirsin. En az üç karakterli kelimelerin hepsi aranır. Boş sorgu son mesajları gösterir. Her sayfada en fazla 40 kayıt gelir.
+- **Hafıza** sekmesinde sohbet seçebilir veya tüm arşivde arayabilirsin. **Kelime** modunda en az üç karakterli ilk 16 farklı terim birlikte aranır. Boş sorgu son mesajları gösterir. Her sayfada en fazla 40 kayıt gelir.
+- **Yedekler** sekmesinde takvimi, sonraki yedek zamanını ve doğrulanmış dosyaları görebilirsin.
 - **Modeller** sekmesinde yerel profil ekle, bağlantıyı kontrol et, modeli değiştir veya etkin profilin KV dosyalarını temizle.
 - **Loglar** sekmesi `bot.log` dosyasının son satırlarını gösterir.
 - **Ayarlar** sekmesinde `config.json` kaydedildiğinde önceki sürüm `config.json.bak` dosyasına yazılır. Değişiklikleri uygulamak için **Botu yeniden başlat** düğmesine bas ve onayla. systemd veya launchd hizmeti yeniden başlatır. Elle başlattıysan bot aynı komutla yeni bir süreç açar.
 
 API isteklerinde `Authorization: Bearer <token>` kullan. Durumu kontrol etmek için `curl -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:8787/api/status` çalıştır. Uzak erişim için SSH tüneli kullan. Token boşsa panel açılmaz ve bot `texts.logs.adminNoToken` kaydı yazar.
+
+### Performans panelini okuma
+
+**Durum** sekmesinde grafik menüsünden yanıt süresini, ilk token süresini veya üretim hızını seç. `performance.js` etkin modelin son 30 yanıtından medyanı (P50) ve 95. yüzdelik değeri (P95) hesaplar. Profil değiştirilince geçmiş temizlenir. CPU ve RAM kullanımı tüm bilgisayara aittir. Bot belleği Node.js sürecinin RAM kullanımını gösterir. Panel dört saniyede bir güncellenir.
+
+`firstTokenMs` son model isteğinin başlangıcından ilk metin parçasına kadar geçen süredir. Araç çağrıları ve önceki turlar toplam süreye dahildir. WhatsApp’a tek tamamlanmış yanıt gönderilir. Akış veya sunucu ölçümü yoksa ilgili değer çizgiyle gösterilir. İstem önbelleği yüzdesi için hem `cache_n` hem `prompt_n` gerekir.
 
 ### Model profilleri ve KV önbelleği
 
@@ -285,6 +319,8 @@ Bot bu komutları modele gitmeden önce kontrol eder. Komutlar sohbet hafızası
 Komut cevapları `config.json` içindeki `texts.commands` bölümünden (komut log satırı `texts.logs.command` ile) değiştirilebilir.
 
 ## Testler ve CI
+
+`test/features.test.mjs` yedekleme, geri yükleme, akış ve performans hesaplarını sınar. Model indirildiyse Türkçe anlam aramasını da gerçek modelle test eder.
 
 Depoda sahte bir yerel LLM sunucusu kullanan temel duman testleri (`test/smoke.test.mjs`) var. Testler ayrıca önbellek işlemlerini ve örnek ölçümlerle CPU profili seçimini (`test/optimize.test.mjs`) ve web önbelleğini (`test/web.test.mjs`) doğrular. Model, GPU veya WhatsApp hesabı gerekmez. Belge tutarlılık kontrolleri `scripts/check-docs.mjs` dosyasında. SQLite geçişi, arama ve model profilleri `test/memory.test.mjs` ile sınanır.
 
@@ -344,6 +380,7 @@ gelen mesajı alıntılayarak cevap (metin ve isteğe bağlı ekran görüntüs�
 | `auth/` | WhatsApp oturumu. Gizli tut. |
 | `config.json` | Ayarların. Git'e girmez. |
 | `config.json.bak` | Önceki ayarın yedeği (kurulum sihirbazı ve yönetim arayüzü kaydı). |
+| `semantic-model/` / `backups/` | Yerel MiniLM dosyaları ve özel SQLite yedekleri. |
 | `memory.sqlite` | Mesajlar, arama dizini, özetler, bekleyen mesajlar, model profilleri ve seçim. |
 | `memory.sqlite-wal`, `memory.sqlite-shm` | SQLite işlem günlüğü ve paylaşılan bellek. |
 | `bot.log` | Log dosyası. |

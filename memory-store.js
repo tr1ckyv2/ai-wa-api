@@ -180,7 +180,7 @@ export class MemoryStore {
 
   // First collect exact matches across the whole chat. For partial matches,
   // rank a bounded set per stem so a common word cannot crowd out a rare one.
-  recall(jid, query, excludeRecent = 0, limit = 10) {
+  recall(jid, query, excludeRecent = 0, limit = 10, ranked = false) {
     const words = terms(query, true);
     if (!words.length) return null;
     const until = this.db.prepare(
@@ -207,7 +207,7 @@ export class MemoryStore {
       candidates.sort((a, b) => b.score - a.score || b.message.id - a.message.id);
       hits.push(...candidates.slice(0, limit - hits.length).map(c => c.message));
     }
-    return hits.sort((a, b) => a.id - b.id);
+    return ranked ? hits : hits.sort((a, b) => a.id - b.id);
   }
 
   close() {

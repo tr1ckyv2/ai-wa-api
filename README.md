@@ -22,6 +22,8 @@ The default prompts and tools are in Turkish; you can change the prompts and per
   - `recall_memory`: searches the full chat archive for old details. Used in the OP chat.
   - `pc_run` and `pc_screenshot` (Windows only, owner only, **off by default**): run PowerShell commands and take screenshots, sent as WhatsApp photos. Turn them on with `enablePcTools: true` in `config.json`.
 - **SQLite memory** stores recent messages, the archive and OP summaries. The FTS5 index supports Turkish text search.
+- **Semantic memory** finds similar ideas expressed in different words. Complete the [one-time setup](#local-semantic-memory) to use it in the OP chat and admin panel.
+- **Automatic backups** run every 24 hours by default. The panel lists the seven most recent SQLite snapshots.
 - **KV cache reuse**: the bot saves and restores the llama.cpp slot state, so the system prompt and history are not re-processed on every message.
 - **Anti-repeat**: the bot checks its own recent replies and asks the model to rewrite repeated answers.
 - **Chat commands**: `.yardim`, `.durum` and `.hafiza sil` (owner only, asks for confirmation).
@@ -45,7 +47,7 @@ The default prompts and tools are in Turkish; you can change the prompts and per
 For an existing bot, follow [SQLite upgrade and backups](#sqlite-upgrade-and-backups). For a new installation, clone the branch that includes SQLite and model profiles.
 
 ```bash
-git clone --branch codex/sqlite-models https://github.com/tr1ckyv2/ai-wa-api.git
+git clone --branch codex/semantic-memory https://github.com/tr1ckyv2/ai-wa-api.git
 cd ai-wa-api
 npm ci
 ```
@@ -115,6 +117,10 @@ copy config.example.en.json config.json
 | `mergeDelayMs` | Wait for more texts from the same sender (default 350 ms). `0` disables merging. A burst can extend the wait to at most three times this interval from the first message. |
 | `slotIdleMs` | Delay before idle KV maintenance after a model reply (default 2000 ms). `0` schedules maintenance immediately. |
 | `llmTimeoutMs` | Timeout for one LLM request in ms (default 240000 = 4 minutes). On timeout the bot sends the fallback reply. |
+| `semanticMemory` | Enables local search when the model is installed (default `true`). Set to `false` to stop indexing and semantic search. |
+| `backupIntervalHours` | Hours between backups (1–168, default 24). Use `0` for manual backups only. |
+| `backupKeep` | Number of automatic and manual snapshots to retain in total (1–90, default 7). |
+| `streamMetrics` | Requests streamed replies to time the first token (default `true`). Set to `false` for incompatible servers. |
 | `adminEnabled` | Set `true` to start the optional admin panel (off by default). It listens only on `127.0.0.1` and needs `adminToken`. |
 | `adminPort` | Port for the admin panel on `127.0.0.1` (default 8787). |
 | `adminToken` | Token for the admin panel. Use a long random value and keep it private. The panel does not start when this is empty. |
@@ -210,14 +216,24 @@ The command tests 4, 5, 6, 8 and 12 threads up to the available CPU count, with 
 
 The admin Status tab and `[perf]` lines in `bot.log` show timings for the latest model reply. `totalMs` spans the first message through completion of the WhatsApp send attempt. `queueMs` covers the shared model queue and `slotMs` covers waiting for and switching slots. `promptMs`, `predictedMs`, `tokensPerSecond` and `cachedTokens` use server timings across all model calls in the turn. Missing values appear as a dash in the panel. Compare the same prompts in the same warm chat to evaluate real performance.
 
+## Local semantic memory
+
+After `npm ci` run `npm run setup:semantic` once in the project folder. The `scripts/setup-semantic.mjs` installer uses `curl` to download [multilingual MiniLM](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2) and its tokenizer, then verifies file checksums. Windows 11 includes `curl.exe`. The download is about 130 MiB. Restart the bot. Semantic search runs offline from then on.
+
+Try “Where did I park my car?” under **Memory → Semantic**. It can find “I left the vehicle outside the apartment.” Results are ranked by similarity, up to 40 per query. The score is not a probability. Choose **Keyword** for literal matches and pagination.
+
+`semantic-worker.js` indexes recent messages first on a separate CPU thread. The panel shows how many messages remain. It uses the first 128 tokens of long messages. Large archives can take time to index. Indexing resumes after a restart. Vectors live in `memory.sqlite` and are removed when their chat is cleared.
+
+`semantic.js` combines keyword and semantic results from the same chat during OP recall. Automatic recall skips the recent window and simple greetings. The bot falls back to keyword search when the model is missing or a semantic lookup takes more than 350 ms.
+
 ## SQLite upgrade and backups
 
 Stop the bot. **Copy** any existing `config.json`, `memory.json`, `arsiv.json`, `hafiza-ozet-*.txt` and `hafiza-bekleyen-*.json` files to a secure folder. Leave the originals in place for the import. Run these commands in your existing project folder.
 
 ```powershell
 git fetch origin
-git switch codex/sqlite-models
-git pull --ff-only origin codex/sqlite-models
+git switch codex/semantic-memory
+git pull --ff-only origin codex/semantic-memory
 npm ci
 npm start
 ```
@@ -231,6 +247,17 @@ On first start, `memory-store.js` imports messages, summaries and pending messag
 **To back up SQLite**, stop the bot and copy `memory.sqlite` together with any `memory.sqlite-wal` and `memory.sqlite-shm` files. They contain private messages in plain text.
 
 **To measure search and write times**, run `npm run bench:memory`. The `scripts/bench-memory.mjs` script imports 100,000 synthetic messages in a temporary folder and leaves the real archive untouched. It reports the median and 95th percentile (`p95`) in milliseconds over 51 samples per operation. For model generation speed, see [CPU performance and measurement](#cpu-performance-and-measurement).
+
+### Automatic backups and recovery
+
+At startup `backups.js` creates a snapshot if none exists or one is due. Scheduling continues while the bot is running. Click **Backups → Back up now** for an extra snapshot. Every successful backup restarts the interval. Old copies beyond the retention limit are removed only after the new snapshot passes SQLite verification. Failed automatic backups retry in five minutes.
+
+Unencrypted files in `backups/` include private messages, summaries, search indexes and model profiles. Keep `config.json`, the WhatsApp session, GGUF and KV files separately. Clearing a chat leaves older backups intact. Keep a secure copy on another drive for disk failure recovery.
+
+1. Copy the command under the desired date in **Backups**. With the panel off, find the filename in `backups/`.
+2. Stop the bot. Move `memory.sqlite` and any `-wal`, `-shm` and `-journal` sidecars together to a safe folder.
+3. From the project folder run `npm run restore -- FILENAME.sqlite` using the filename alone. The `scripts/restore.mjs` command verifies the snapshot and refuses to overwrite an existing database.
+4. Run `npm start` and verify the recent messages and active profile. Changes after the snapshot date remain in the files you moved aside.
 
 ## Admin panel (optional)
 
@@ -257,12 +284,19 @@ Use the language selector at the top right to switch the panel and API errors be
 
 - **Status** shows the last 30 reply times, generation speed, queue, SQLite size and KV counters. A memory hit means the bot reused the same chat slot. The server reports actual token reuse in `cachedTokens`.
 - **Chats** shows message counts and the latest message. Confirming **Clear memory** deletes the selected chat's recent messages, archive, summary, pending messages and slot files across all profiles.
-- **Memory** searches one chat or the whole archive. All words of three or more characters must match. Leave the query empty to browse the latest messages. Each page contains up to 40 results.
+- **Memory** searches one chat or the whole archive. **Keyword** matches the first 16 distinct terms of three or more characters together. Leave the query empty to browse the latest messages. Each page contains up to 40 results.
+- **Backups** shows the schedule, next backup time and verified snapshots.
 - **Models** lets you add a local profile, check connectivity, switch models and clear the active profile's KV files.
 - **Logs** shows the latest lines from `bot.log`.
 - **Settings** backs up the previous `config.json` to `config.json.bak` when saving. Click **Restart bot** and confirm to apply changes. Under systemd or launchd the service restarts the bot. When started manually, the bot launches a new process with the same command.
 
 The API expects `Authorization: Bearer <token>`. To check status, run `curl -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:8787/api/status`. Use an SSH tunnel for remote access. An empty token prevents startup of the panel and logs `texts.logs.adminNoToken`.
+
+### Reading the performance dashboard
+
+In **Status**, switch the chart between reply time, first token time and generation speed. The `performance.js` module reports the median (P50) and 95th percentile (P95) for up to 30 replies from the active model. Switching profiles resets the sample. CPU and RAM usage cover the entire machine. Bot memory shows the resident size of the Node.js process. The panel refreshes every four seconds.
+
+`firstTokenMs` runs from the start of the final model request to the first text delta. Tool calls and previous rounds count toward total reply time. WhatsApp receives one completed reply. Missing stream or server metrics appear as dashes. The prompt reuse percentage requires both `cache_n` and `prompt_n`.
 
 ### Model profiles and KV cache
 
@@ -285,6 +319,8 @@ The bot checks these commands before it calls the model. Commands are not added 
 The command replies can be changed in `config.json` under `texts.commands` (and the command log line under `texts.logs.command`).
 
 ## Tests and CI
+
+`test/features.test.mjs` covers backup, recovery, response streaming and timing calculations. If the model is installed, it also exercises Turkish semantic search with real inference.
 
 The repository includes basic smoke tests (`test/smoke.test.mjs`) that use a fake local LLM server. Tests also cover cache maintenance and CPU profile selection with fixture results (`test/optimize.test.mjs`) and the web cache (`test/web.test.mjs`). They need no model, GPU or WhatsApp account. Documentation consistency checks live in `scripts/check-docs.mjs`. SQLite migration, search and model profiles are covered in `test/memory.test.mjs`.
 
@@ -344,6 +380,7 @@ reply quoted to the original message (text and optional screenshot)
 | `auth/` | WhatsApp login session. Keep it private. |
 | `config.json` | Your settings. Not in git. |
 | `config.json.bak` | Backup of the previous config (setup wizard and admin panel save). |
+| `semantic-model/` / `backups/` | Local MiniLM assets and private SQLite backups. |
 | `memory.sqlite` | Messages, search index, summaries, pending messages, model profiles and selection. |
 | `memory.sqlite-wal`, `memory.sqlite-shm` | SQLite write-ahead log and shared memory. |
 | `bot.log` | Log file. |

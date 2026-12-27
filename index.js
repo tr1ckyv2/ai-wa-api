@@ -9,6 +9,9 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runWebTool } from './web.js';
 import { startAdminServer } from './admin.js';
+import { Backups } from './backups.js';
+import { SemanticMemory, combineRecall } from './semantic.js';
+import { completion, summarize, systemMetrics } from './performance.js';
 import { MemoryStore } from './memory-store.js';
 import { ModelProfiles, cacheTag, modelError } from './models.js';
 
@@ -44,6 +47,8 @@ const OWNER_TAG_RE = new RegExp(`^\\[${escapeRe(OWNER_LABEL)}\\]:`, 'i');
 const AUTH_DIR = 'auth';
 export const store = new MemoryStore(ROOT, messageText);
 const profiles = new ModelProfiles(store.db, CONFIG);
+export const semantic = new SemanticMemory(ROOT, CONFIG.semanticMemory !== false);
+const backups = new Backups(store.db, ROOT, CONFIG);
 const QR_FILE = 'qr.png';
 const LOG_FILE = 'bot.log';
 // Sohbet basina kuyruk: art arda gelen mesajlari birlestirme suresi ve LLM zaman asimi.
@@ -434,8 +439,15 @@ function formatHits(picked) {
     .slice(0, 3000);
 }
 
-export function recallArchive(jid, query) {
-  const hits = store.recall(jid, query);
+async function related(jid, query, excludeRecent = 0, limit = 10) {
+  if (semantic.status.state !== 'ready') return store.recall(jid, query, excludeRecent, limit);
+  const literal = store.recall(jid, query, excludeRecent, limit, true);
+  if (!jid || !literal) return literal;
+  const matches = await semantic.search({ jid, query, excludeRecent, limit });
+  return combineRecall(literal, matches || [], limit);
+}
+
+export function recallArchive(jid, query, hits = store.recall(jid, query)) {
   if (!hits) return T('tools.recallNoTerm');
   if (!hits.length) return T('tools.recallNoHits');
   return formatHits(hits);
@@ -443,8 +455,10 @@ export function recallArchive(jid, query) {
 
 // OP kisinin mesajina otomatik olarak eski sohbetlerden ilgili alintilari ekler.
 // Boylece model arac cagirmayi unutsa bile eski sohbeti hatirlar.
-function autoRecallText(jid, query, currentHistoryLen) {
-  const hits = store.recall(jid, query, currentHistoryLen, 6);
+async function autoRecallText(jid, query, currentHistoryLen) {
+  const short = query.trim().toLocaleLowerCase('tr-TR').replace(/[.!?]+$/, '');
+  if (/^(merhaba|selam|günaydın|iyi geceler|tamam|teşekkürler|hi|hello|thanks|ok)$/.test(short)) return '';
+  const hits = await related(jid, query, currentHistoryLen, 6);
   if (!hits?.length) return '';
   return hits
     .map((m) => `${speakerOf(m)}: ${messageText(m).slice(0, 220)}`)
@@ -911,27 +925,38 @@ async function callLLM(messages, isOp = false, maxTokens = CONFIG.maxReplyTokens
     body.tools = toolsFor(isOp, isSelfChat);
     body.tool_choice = 'auto';
   }
-  let res;
+  // Only foreground turns need TTFT. Idle work can use a regular JSON reply.
+  if (CONFIG.streamMetrics !== false && !signal && includeTools) {
+    body.stream = true;
+    body.stream_options = { include_usage: true };
+  }
+  const timeout = AbortSignal.timeout(LLM_TIMEOUT_MS);
+  const request = () => fetch(`${profiles.active.serverUrl}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout,
+  });
   try {
-    res = await fetch(`${profiles.active.serverUrl}/v1/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: signal && AbortSignal.any
-        ? AbortSignal.any([signal, AbortSignal.timeout(LLM_TIMEOUT_MS)])
-        : AbortSignal.timeout(LLM_TIMEOUT_MS),
-    });
+    let res = await request();
+    if (!res.ok) {
+      let error = (await res.text()).slice(0, 300);
+      // Never retry interrupted inference or execute partially received tools.
+      if (body.stream && [400, 422].includes(res.status) && /stream/i.test(error)) {
+        delete body.stream;
+        delete body.stream_options;
+        res = await request();
+        if (!res.ok) error = (await res.text()).slice(0, 300);
+      }
+      if (!res.ok) throw new Error(T('logs.llmHttpError', { status: res.status, body: error }));
+    }
+    return await completion(res);
   } catch (e) {
     if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
       throw new Error(T('logs.llmTimeout', { seconds: Number((LLM_TIMEOUT_MS / 1000).toFixed(1)) }));
     }
     throw e;
   }
-
-  if (!res.ok) {
-    throw new Error(T('logs.llmHttpError', { status: res.status, body: (await res.text()).slice(0, 300) }));
-  }
-  return res.json();
 }
 
 function cleanAnswer(raw) {
@@ -992,7 +1017,7 @@ async function runTool(name, args, ctx) {
       return T('tools.webFailed');
     }
   }
-  if (name === 'recall_memory') return recallArchive(jid, query);
+  if (name === 'recall_memory') return recallArchive(jid, query, await related(jid, query));
   if (name === 'pc_run') {
     if (!PC_TOOLS_ENABLED) return T('tools.pcDisabled');
     if (!allowPc) return T('tools.ownerOnly');
@@ -1030,7 +1055,9 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
   const systemContent = buildSystemContent(pushName, ids, isSelfChat);
   // OP sohbetinde her mesaj yazan kisiyle etiketlenir; model sahip ile OP kisiyi karistirmasin.
   const labeledText = isOp ? (isOwner ? `[${OWNER_LABEL}]: ${userText}` : `[${OP_NAME}]: ${userText}`) : userText;
-  const recallText = isOpTurn ? autoRecallText(jid, userText, history.length) : '';
+  const recallStarted = Date.now();
+  const recallText = isOpTurn ? await autoRecallText(jid, userText, history.length) : '';
+  const recallMs = Date.now() - recallStarted;
   // config.json'daki opTurnNote (varsa) OP kisinin her mesajina eklenir; yoksa texts.defaultOpTurnNote kullanilir.
   const opTurnNote = CONFIG.opTurnNote || T('defaultOpTurnNote', { op: OP_NAME, owner: OWNER_NAME, ownerLabel: OWNER_LABEL });
   const styleNote = isOpTurn ? `\n\n${opTurnNote}` : '';
@@ -1048,6 +1075,7 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
   ];
 
   let answer = '';
+  let firstTokenMs = null;
   let usedTool = false;
   let retriedRepeat = false;
   const screenshots = [];
@@ -1055,6 +1083,7 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
   const maxRounds = ownerTurn ? 8 : 3;
   try {
     for (let round = 0; round < maxRounds; round++) {
+      const requestAt = Date.now();
       const data = await callLLM(
         messages,
         isOp,
@@ -1094,6 +1123,7 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
         continue;
       }
 
+      firstTokenMs = data.firstTextAt == null ? null : data.firstTextAt - requestAt;
       answer = cleanAnswer(msg.content);
       if (isOpTurn && !retriedRepeat && answer && isRepeatedAnswer(answer, history)) {
         retriedRepeat = true;
@@ -1134,7 +1164,7 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
   scheduleMaintenance(slotKey, history, {
     prefetch: removed.length > 0 || usedTool, summarize, isOp, pushName, ids, isSelfChat,
   });
-  return { text: answer, screenshots, metrics: modelMetrics(timings, slotMs) };
+  return { text: answer, screenshots, metrics: { ...modelMetrics(timings, slotMs), firstTokenMs, recallMs } };
 }
 
 function modelMetrics(timings, slotMs) {
@@ -1154,6 +1184,7 @@ function modelMetrics(timings, slotMs) {
     predictedMs,
     tokensPerSecond: rate === null ? null : Number(rate.toFixed(2)),
     cachedTokens: sum('cache_n'),
+    promptTokens: sum('prompt_n'),
   };
 }
 
@@ -1162,9 +1193,14 @@ export function askLLM(...args) {
   const enqueuedAt = Date.now();
   return runLlmTurn(async () => {
     const queueMs = Date.now() - enqueuedAt;
-    const result = await askLLMInner(...args);
-    result.metrics.queueMs = queueMs;
-    return result;
+    semantic.pause(true);
+    try {
+      const result = await askLLMInner(...args);
+      result.metrics.queueMs = queueMs;
+      return result;
+    } finally {
+      semantic.pause(false);
+    }
   });
 }
 
@@ -1345,6 +1381,7 @@ async function processChatItem(item) {
   }
   if (!answer) answer = T('replies.emptyAnswer');
 
+  const sendingAt = Date.now();
   let captionSent = false;
   for (const file of screenshots) {
     try {
@@ -1361,7 +1398,7 @@ async function processChatItem(item) {
   }
   if (!captionSent) await reply(sock, jid, answer, msg);
   if (metrics && metrics.modelId === profiles.active.id) {
-    lastPerformance = { ...metrics, totalMs: Date.now() - jobs[0].receivedAt };
+    lastPerformance = { ...metrics, sendMs: Date.now() - sendingAt, totalMs: Date.now() - jobs[0].receivedAt };
     recentPerformance.push(lastPerformance);
     if (recentPerformance.length > 30) recentPerformance.shift();
     log('[perf]', JSON.stringify(lastPerformance));
@@ -1462,6 +1499,9 @@ function adminStatus() {
     database,
     cache: { ...kv, enabled: profiles.active.cache, dirty: slotDirty, busy: !!maintenance },
     recentPerformance,
+    system: systemMetrics(),
+    performance: summarize(recentPerformance),
+    semantic: semantic.status,
     activeModel: profiles.active.id,
     whatsappConnected: waConnected,
     whatsappAccount: waAccount,
@@ -1593,6 +1633,8 @@ export function startAdmin() {
     getStatus: adminStatus,
     getChats: () => store.chats(),
     searchMemory: args => store.search(args),
+    semanticSearch: args => semantic.search({ ...args, limit: 40, threshold: 0.32, timeout: 5000 }),
+    backups,
     getModels: modelList,
     manageModel,
     clearChat: clearChatFromAdmin,
@@ -1662,6 +1704,8 @@ if (isMain) {
   process.on('unhandledRejection', (e) => log(T('logs.unhandledRejection', { error: e?.stack || e })));
   log(T('logs.start', { model: profiles.active.model }));
   for (const line of configNotices()) log(line);
+  semantic.start();
+  void backups.start();
   startAdmin();
   runSlotOp(prepareModel).catch(() => {});
   start().catch((e) => {
