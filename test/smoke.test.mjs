@@ -304,6 +304,9 @@ test('smoke tests with a fake LLM', async (t) => {
         assert.ok(pageText.includes('<option value="en">English</option>'));
         assert.ok(pageText.includes('<option value="tr">Türkçe</option>'));
         assert.ok(pageText.includes("'X-Admin-Lang': lang"));
+        assert.ok(
+          pageText.includes('Geçersiz JSON. Hiçbir şey kaydedilmedi; virgül, tırnak ve parantezleri kontrol et.')
+        );
 
         const noAuth = await fetch(`http://127.0.0.1:${port}/api/status`);
         assert.equal(noAuth.status, 401);

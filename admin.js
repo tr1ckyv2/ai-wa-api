@@ -327,7 +327,7 @@ const PAGE = `<!doctype html>
       chatCount: '{n} chat(s).',
       noLogs: '(no log lines yet)',
       loaded: 'Loaded {path}.',
-      invalidJson: 'Invalid JSON: {error}',
+      invalidJson: 'Invalid JSON. Nothing was saved; check commas, quotes and brackets.',
       saved: 'Saved. Click Restart bot at the top to apply the changes.',
       couldNotSave: 'Could not save: {error}',
       confirmRestart: 'Confirm restart',
@@ -411,7 +411,7 @@ const PAGE = `<!doctype html>
       chatCount: '{n} sohbet.',
       noLogs: '(henüz log satırı yok)',
       loaded: '{path} yüklendi.',
-      invalidJson: 'Geçersiz JSON: {error}',
+      invalidJson: 'Geçersiz JSON. Hiçbir şey kaydedilmedi; virgül, tırnak ve parantezleri kontrol et.',
       saved: 'Kaydedildi. Değişiklikleri uygulamak için üstteki Botu yeniden başlat düğmesine bas.',
       couldNotSave: 'Kaydedilemedi: {error}',
       confirmRestart: 'Yeniden başlatmayı onayla',
@@ -650,7 +650,7 @@ const PAGE = `<!doctype html>
   async function saveSettings() {
     var parsed;
     try { parsed = JSON.parse($('settings-text').value); }
-    catch (e) { setSettingsMessage({ key: 'invalidJson', vars: { error: e.message }, kind: 'error' }); return; }
+    catch { setSettingsMessage({ key: 'invalidJson', kind: 'error' }); return; }
     try {
       await api('/api/config', { method: 'PUT', body: JSON.stringify(parsed) });
       setSettingsMessage({ key: 'saved', kind: 'ok' });
