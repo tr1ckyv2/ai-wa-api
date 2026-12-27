@@ -35,6 +35,8 @@ async function waitFor(check, timeoutMs = 2000, stepMs = 20) {
 
 const requests = [];
 const saves = [];
+const restores = [];
+let slotStatus = 200;
 let holdPrefetch = false;
 let prefetchAborted = false;
 let active = 0;
@@ -48,7 +50,7 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === 'GET' && req.url === '/v1/models') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ data: [{ id: 'fake-model', aliases: ['fake-model'] }] }));
+    res.end(JSON.stringify({ data: [{ id: 'fake-model', aliases: ['fake-model', 'light-model'] }] }));
     return;
   }
   if (req.url.startsWith('/slots/')) {
@@ -56,8 +58,9 @@ const server = http.createServer((req, res) => {
     req.on('data', chunk => (raw += chunk));
     req.on('end', () => {
       if (req.url.endsWith('action=save')) saves.push(JSON.parse(raw).filename);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ n_saved: 1, n_restored: 0 }));
+      if (req.url.endsWith('action=restore')) restores.push(JSON.parse(raw).filename);
+      res.writeHead(slotStatus, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ n_saved: 1, n_restored: 1 }));
     });
     return;
   }
@@ -73,6 +76,7 @@ const server = http.createServer((req, res) => {
         text,
         prefetch: body.max_tokens === 1,
         model: body.model,
+        cachePrompt: body.cache_prompt,
         tools: (body.tools || []).map((tool) => tool.function.name),
       });
       if (body.max_tokens === 1 && holdPrefetch) {
@@ -104,7 +108,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
 const tmpDir = fs.mkdtempSync(path.join(repoRoot, 'test', '.tmp-'));
 fs.mkdirSync(path.join(tmpDir, 'slots'), { recursive: true });
-for (const file of ['index.js', 'web.js', 'admin.js', 'doctor.js', 'package.json']) {
+for (const file of ['index.js', 'web.js', 'admin.js', 'models.js', 'memory-store.js', 'doctor.js', 'package.json']) {
   fs.copyFileSync(path.join(repoRoot, file), path.join(tmpDir, file));
 }
 
@@ -128,7 +132,13 @@ const baseConfig = {
   llmTimeoutMs: 900,
 };
 const configFile = path.join(tmpDir, 'config.json');
-const importIndex = (v) => import(`${pathToFileURL(path.join(tmpDir, 'index.js')).href}?v=${v}`);
+let current;
+async function importIndex(v) {
+  current?.store.close();
+  fs.rmSync(path.join(tmpDir, 'memory.sqlite'), { force: true });
+  current = await import(`${pathToFileURL(path.join(tmpDir, 'index.js')).href}?v=${v}`);
+  return current;
+}
 
 test('smoke tests with a fake LLM', async (t) => {
   try {
@@ -325,25 +335,48 @@ test('smoke tests with a fake LLM', async (t) => {
       for (let i = 0; i < 10; i++) await ask(222, 'test' + i);
       assert.equal(requests.length, 10);
       assert.equal(saves.length, 0);
-      assert.equal(bot.memory.get(jid).length, 8);
-      assert.equal(JSON.parse(fs.readFileSync('arsiv.json', 'utf8'))[jid].length, 20);
+      assert.equal(bot.store.history(jid).length, 8);
+      assert.equal(bot.store.chat(jid).archived, 20);
       assert.ok(await waitFor(() => saves.length === 1));
       await bot.slotChain;
-      assert.deepEqual(saves, ['slot-222.bin']);
+      assert.equal(saves.length, 1);
+      assert.match(saves[0], /^slot-222-[a-f0-9]{16}\.bin$/);
+      assert.equal(requests[0].cachePrompt, true);
+      fs.writeFileSync(path.join(tmpDir, 'slots', saves[0]), 'slot');
+      restores.length = 0;
       await ask(333, 'switch');
       assert.equal(saves.length, 1, 'a clean slot should not be saved again');
       await ask(222, 'return');
-      assert.deepEqual(saves, ['slot-222.bin', 'slot-333.bin']);
-      assert.equal(bot.memory.get(jid).length, 6);
+      assert.deepEqual(restores, [saves[0]]);
+      assert.equal(saves.length, 2);
+      assert.match(saves[1], /^slot-333-/);
+      assert.equal(bot.store.history(jid).length, 6);
       assert.ok(await waitFor(() => saves.length === 3));
       await bot.slotChain;
       assert.equal(requests.filter(r => r.prefetch).length, 1);
-      assert.equal(saves[2], 'slot-222.bin');
+      assert.equal(saves[2], saves[0]);
       await ask(222, 'clear');
       await bot.clearChatFromAdmin(jid);
       await sleep(150);
       assert.equal(saves.length, 3, 'cleared slots must not be recreated by a timer');
-      assert.ok(!JSON.parse(fs.readFileSync('arsiv.json', 'utf8'))[jid]);
+      assert.ok(!bot.store.chat(jid));
+    });
+
+    await t.test('a missing slot API pauses disk requests while chat generation continues', async () => {
+      fs.writeFileSync(configFile, JSON.stringify({ ...baseConfig, slotIdleMs: 5000 }));
+      const bot = await importIndex('no-slots');
+      saves.length = 0;
+      slotStatus = 405;
+      try {
+        for (const id of ['222', '333', '555']) {
+          const result = await bot.askLLM(id + '@s.whatsapp.net', 'friend', 'ok', [id], false);
+          assert.equal(result.text, 'echo:ok');
+        }
+        assert.equal(saves.length, 1);
+        await bot.clearChatFromAdmin('555@s.whatsapp.net');
+      } finally {
+        slotStatus = 200;
+      }
     });
 
     await t.test('foreground requests interrupt speculative generation without saving partial KV', async () => {
@@ -359,7 +392,7 @@ test('smoke tests with a fake LLM', async (t) => {
         const result = await ask(333, 'next');
         assert.equal(result.text, 'echo:next');
         assert.ok(await waitFor(() => prefetchAborted));
-        assert.ok(!saves.includes('slot-222.bin'));
+        assert.ok(!saves.some(file => file.startsWith('slot-222-')));
         await bot.clearChatFromAdmin('333@s.whatsapp.net');
       } finally {
         holdPrefetch = false;
@@ -374,14 +407,14 @@ test('smoke tests with a fake LLM', async (t) => {
       const jid = '111@s.whatsapp.net';
       const ask = text => bot.askLLM(jid, 'Alex', text, ['111'], false, '', true);
       for (let i = 1; i <= 4; i++) await ask('turn ' + i);
-      const pending = () => JSON.parse(fs.readFileSync('hafiza-bekleyen-111.json', 'utf8'));
+      const pending = () => bot.store.notes('111').pending;
       assert.equal(pending().length, 6);
       await ask('follow up');
-      assert.equal(bot.memory.get(jid).length, 4);
-      assert.ok(await waitFor(() => fs.existsSync('hafiza-ozet-111.txt')));
+      assert.equal(bot.store.history(jid).length, 4);
+      assert.ok(await waitFor(() => bot.store.notes('111').summary));
       await bot.slotChain;
       assert.deepEqual(pending(), []);
-      assert.ok(fs.readFileSync('hafiza-ozet-111.txt', 'utf8').includes('turn 1'));
+      assert.ok(bot.store.notes('111').summary.includes('turn 1'));
       await bot.clearChatFromAdmin(jid);
     });
 
@@ -401,18 +434,19 @@ test('smoke tests with a fake LLM', async (t) => {
       await bot.clearChatFromAdmin(jid);
     });
 
-    await t.test('Turkish archive ranking keeps recent ties and strong older matches', () => {
+    await t.test('Turkish archive ranking keeps recent ties and strong older matches', async () => {
+      const m = await importIndex('recall');
       const jid = 'test@s.whatsapp.net';
       const messages = [{ role: 'user', content: 'İZMİR çok güzel' }];
       for (let i = 0; i < 15; i++) messages.push({ role: 'user', content: 'İzmir kayıt-' + i + '.' });
-      m.archive.set(jid, messages);
+      m.store.append(jid, 'test', messages, []);
       const found = m.recallArchive(jid, 'İzmir güzel');
       assert.equal(found.split('\n').length, 10);
       assert.ok(found.includes('İZMİR çok güzel'));
       assert.ok(!found.includes('kayıt-5.'));
       assert.ok(found.endsWith('kayıt-14.'));
       assert.equal(m.recallArchive(jid, 'İzmir güzel'), found);
-      m.archive.delete(jid);
+      m.store.clear(jid, 'test');
     });
 
     await t.test('admin panel is off by default and needs a token', async () => {
@@ -458,13 +492,7 @@ test('smoke tests with a fake LLM', async (t) => {
         sent.length = 0;
         await send(222, 'speed');
         assert.ok(await waitFor(() => sentTo(222).length === 1));
-        m.memory.set('222@s.whatsapp.net', [{ role: 'user', content: 'hi' }]);
-        m.archive.set('222@s.whatsapp.net', [
-          { role: 'user', content: 'hi' },
-          { role: 'assistant', content: 'hello' },
-        ]);
-        fs.writeFileSync(path.join(tmpDir, 'hafiza-ozet-222.txt'), 'old summary');
-        fs.writeFileSync(path.join(tmpDir, 'hafiza-bekleyen-222.json'), '[]');
+        m.store.setNotes('222', 'old summary', []);
         fs.writeFileSync(path.join(tmpDir, 'slots', 'slot-222.bin'), 'slot');
         const auth = { Authorization: 'Bearer test-admin-token' };
         const goodAuth = await fetch(`http://127.0.0.1:${port}/api/status`, { headers: auth });
@@ -481,17 +509,57 @@ test('smoke tests with a fake LLM', async (t) => {
         const chats = await (await fetch(`http://127.0.0.1:${port}/api/chats`, { headers: auth })).json();
         assert.equal(chats.chats[0].jid, '222@s.whatsapp.net');
         assert.equal(chats.chats[0].archived, 2);
-        assert.equal(chats.chats[0].lastMessage, 'hello');
+        assert.equal(chats.chats[0].lastMessage, 'echo:speed');
 
+        const post = (endpoint, input) => fetch(`http://127.0.0.1:${port}/api/${endpoint}`, {
+          method: 'POST', headers: auth, body: JSON.stringify(input),
+        });
+        assert.equal((await fetch(`http://127.0.0.1:${port}/api/models`)).status, 401);
+        assert.equal((await fetch(`http://127.0.0.1:${port}/api/memory/search`, { method: 'POST' })).status, 401);
+        assert.equal((await post('memory/search', { query: 'speed' })).status, 200);
+        const found = await (await post('memory/search', { query: 'speed' })).json();
+        assert.equal(found.messages.length, 2);
+        assert.equal(found.messages[0].content, 'echo:speed');
+        assert.equal((await post('memory/search', { before: -1 })).status, 400);
+        const discovery = await post('models/discover', { serverUrl: baseConfig.serverUrl });
+        assert.deepEqual((await discovery.json()).aliases, ['fake-model', 'light-model']);
+        assert.equal((await post('models/discover', { serverUrl: 'https://example.com' })).status, 400);
+        const newProfile = { model: 'unavailable', name: 'Mini', serverUrl: baseConfig.serverUrl, cache: true };
+        const added = await (await post('models/save', newProfile)).json();
+        const id = added.profiles[1].id;
+        assert.equal((await post('models/activate', { id })).status, 409);
+        assert.equal((await post('models/activate', { id: 'unknown' })).status, 404);
+        assert.equal((await post('models/save', { ...newProfile, id, model: 'light-model' })).status, 200);
+        assert.equal((await post('models/check', { id })).status, 200);
+        requests.length = saves.length = 0;
+        const inflight = m.askLLM('222@s.whatsapp.net', 'User222', 'yavas', ['222'], false);
+        assert.ok(await waitFor(() => requests.length === 1));
+        const switched = await (await post('models/activate', { id })).json();
+        await inflight;
+        assert.equal(switched.active, id);
+        assert.equal(requests[0].model, 'fake-model');
+        assert.equal((await post('models/remove', { id })).status, 409);
+        assert.equal(saves.length, 1);
+        await m.askLLM('222@s.whatsapp.net', 'User222', 'new turn', ['222'], false);
+        assert.equal(requests[1].model, 'light-model');
+        assert.equal((await post('models/activate', { id: 'default' })).status, 200);
+        assert.equal(saves.length, 2);
+        assert.notEqual(saves[0], saves[1]);
+        for (const name of saves) fs.writeFileSync(path.join(tmpDir, 'slots', name), 'slot');
+        assert.equal((await post('models/reset', { id: 'default' })).status, 200);
+        assert.ok(!fs.existsSync(path.join(tmpDir, 'slots', saves[0])));
+        assert.ok(fs.existsSync(path.join(tmpDir, 'slots', saves[1])));
+        assert.equal(m.store.chat('222@s.whatsapp.net').archived, 6);
+        assert.equal((await post('models/remove', { id })).status, 200);
         const delChat = await fetch(`http://127.0.0.1:${port}/api/chats/${encodeURIComponent('222@s.whatsapp.net')}`, {
           method: 'DELETE',
           headers: auth,
         });
         assert.equal(delChat.status, 200);
         assert.equal((await delChat.json()).ok, true);
-        assert.equal(m.memory.has('222@s.whatsapp.net'), false);
-        assert.equal(m.archive.has('222@s.whatsapp.net'), false);
-        for (const file of ['hafiza-ozet-222.txt', 'hafiza-bekleyen-222.json', 'slots/slot-222.bin']) {
+        assert.equal(m.store.chat('222@s.whatsapp.net'), undefined);
+        assert.deepEqual(m.store.notes('222'), { summary: '', pending: [] });
+        for (const file of ['slots/slot-222.bin', 'slots/' + saves[1]]) {
           assert.equal(fs.existsSync(path.join(tmpDir, file)), false, file);
         }
         assert.ok(
@@ -677,6 +745,7 @@ test('smoke tests with a fake LLM', async (t) => {
     });
 
     await t.test('doctor admin panel checks', async () => {
+      const bot = await importIndex('doctor-profile');
       // doctor checks for node_modules/baileys; a dummy folder is enough (no imports).
       fs.mkdirSync(path.join(tmpDir, 'node_modules', 'baileys'), { recursive: true });
       try {
@@ -701,6 +770,19 @@ test('smoke tests with a fake LLM', async (t) => {
         assert.equal(off.code, 0, off.output);
         assert.ok(off.output.includes('[OK]   Admin panel is off'), off.output);
         assert.ok(!off.output.includes('Admin panel is ON'), off.output);
+
+        assert.match(off.output, /SQLite archive and FTS5/);
+        const profiles = await bot.manageModel('save', {
+          name: 'Doctor', serverUrl: baseConfig.serverUrl, model: 'light-model', cache: false,
+        });
+        await bot.manageModel('activate', { id: profiles.profiles[1].id });
+        const selected = await runDoctor(writeDoctorConfig('doctor-model.json', {
+          model: 'not-running', serverUrl: 'http://127.0.0.1:' + closedPort, modelPath: 'other.gguf',
+        }));
+        assert.equal(selected.code, 0, selected.output);
+        assert.match(selected.output, /Active model profile: Doctor/);
+        assert.match(selected.output, /Model alias "light-model" is served/);
+        await bot.manageModel('activate', { id: 'default' });
 
         const noToken = await runDoctor(
           writeDoctorConfig('doctor-no-token.json', { adminEnabled: true, adminPort: closedPort, adminToken: '' })
@@ -767,6 +849,7 @@ test('smoke tests with a fake LLM', async (t) => {
       }
     });
   } finally {
+    current?.store.close();
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
     process.chdir(repoRoot);

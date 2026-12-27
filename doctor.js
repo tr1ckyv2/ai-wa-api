@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ModelProfiles } from './models.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -160,6 +161,40 @@ if (cfg) {
   }
 }
 
+// Load the native driver even on first install. Never create or migrate the
+// user's database as a side effect of diagnostics.
+const databasePath = path.join(path.dirname(CONFIG_PATH), 'memory.sqlite');
+let db;
+let checkedModel = cfg?.model;
+let fromProfile = false;
+try {
+  const { default: Database } = await import('better-sqlite3');
+  const exists = fs.existsSync(databasePath);
+  db = exists ? new Database(databasePath, { readonly: true }) : new Database(':memory:');
+  if (exists) {
+    if (db.pragma('user_version', { simple: true }) !== 1) throw new Error('Incomplete migration or unsupported database version');
+    db.prepare('SELECT rowid FROM message_fts WHERE message_fts MATCH ? LIMIT 1').get('diagnostic');
+    ok('SQLite archive and FTS5 search index are readable');
+    if (cfg && nonEmpty(cfg.serverUrl)) {
+      const { active } = new ModelProfiles(db, cfg);
+      if (active.id !== 'default') {
+        fromProfile = true;
+        checkedModel = active.model;
+        serverUrl = active.serverUrl;
+        ok(`Active model profile: ${active.name} (${checkedModel} at ${serverUrl})`);
+      }
+    }
+  } else {
+    db.exec("CREATE VIRTUAL TABLE probe USING fts5(body, tokenize='trigram case_sensitive 1')");
+    ok('SQLite and FTS5 are available. The bot will create memory.sqlite on first start.');
+  }
+} catch (e) {
+  fail(`SQLite check failed: ${e.message}`);
+  info('Run npm ci with the Node.js version used to start the bot and check the migration logs.');
+} finally {
+  db?.close();
+}
+
 // 4. llama-server health, model alias and model path.
 let props = null;
 let serverReady = false;
@@ -195,12 +230,12 @@ if (serverReady) {
         if (m.id) ids.add(m.id);
         for (const a of m.aliases || []) ids.add(a);
       }
-      if (!cfg || !nonEmpty(cfg.model)) {
+      if (!nonEmpty(checkedModel)) {
         info(`Models served: ${[...ids].join(', ') || '(none)'}`);
-      } else if (ids.has(cfg.model)) {
-        ok(`Model alias "${cfg.model}" is served by llama-server`);
+      } else if (ids.has(checkedModel)) {
+        ok(`Model alias "${checkedModel}" is served by llama-server`);
       } else {
-        fail(`Model alias "${cfg.model}" is not served (available: ${[...ids].join(', ') || 'none'}); update "model" in config.json`);
+        fail(`Model alias "${checkedModel}" is not served (available: ${[...ids].join(', ') || 'none'}); check ${fromProfile ? 'the selected model profile' : '"model" in config.json'}`);
       }
     }
   } catch (e) {
@@ -216,7 +251,7 @@ if (serverReady) {
 // 5. Model file.
 let modelPath = '';
 if (modelArg) modelPath = path.resolve(process.cwd(), modelArg);
-else if (cfg && nonEmpty(cfg.modelPath)) modelPath = path.resolve(ROOT, cfg.modelPath);
+else if (!fromProfile && cfg && nonEmpty(cfg.modelPath)) modelPath = path.resolve(ROOT, cfg.modelPath);
 else if (props && nonEmpty(props.model_path)) modelPath = path.resolve(ROOT, props.model_path);
 
 if (!modelPath) {

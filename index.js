@@ -9,6 +9,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runWebTool } from './web.js';
 import { startAdminServer } from './admin.js';
+import { MemoryStore } from './memory-store.js';
+import { ModelProfiles, cacheTag, modelError } from './models.js';
 
 // Dusunme modu her istekte kapali gonderilir (model Gemma 4).
 const NO_THINK = { enable_thinking: false };
@@ -40,8 +42,8 @@ const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SPEAKER_TAG_RE = new RegExp(`^\\[(?:${escapeRe(OWNER_LABEL)}|${escapeRe(OP_NAME)})\\]:\\s*`, 'i');
 const OWNER_TAG_RE = new RegExp(`^\\[${escapeRe(OWNER_LABEL)}\\]:`, 'i');
 const AUTH_DIR = 'auth';
-const MEMORY_FILE = 'memory.json';
-const ARCHIVE_FILE = 'arsiv.json';
+export const store = new MemoryStore(ROOT, messageText);
+const profiles = new ModelProfiles(store.db, CONFIG);
 const QR_FILE = 'qr.png';
 const LOG_FILE = 'bot.log';
 // Sohbet basina kuyruk: art arda gelen mesajlari birlestirme suresi ve LLM zaman asimi.
@@ -295,7 +297,6 @@ function alreadyReceived(key, sender) {
   return false;
 }
 
-export const memory = new Map();
 // Llama-server tek slotla calistigi icin LLM turlari sirayla yurur; sohbet kuyruklari bundan bagimsiz ilerler.
 let llmChain = Promise.resolve();
 function runLlmTurn(fn) {
@@ -407,106 +408,6 @@ export async function takePcScreenshot() {
   return { error: T('tools.screenshotFailed', { detail: T('tools.screenshotNoFile') }) };
 }
 
-export function loadMemory() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(MEMORY_FILE, 'utf8'));
-    for (const [jid, msgs] of Object.entries(raw)) memory.set(jid, msgs);
-  } catch {}
-}
-
-// Tek yazıcı llmChain. Önce geçici dosyaya yaz, yarım bir JSON bırakma.
-async function saveSnapshot(file, records) {
-  const tmp = file + '.tmp';
-  try {
-    await fs.promises.writeFile(tmp, JSON.stringify(Object.fromEntries(records)), { mode: 0o600 });
-    await fs.promises.rename(tmp, file);
-  } catch (e) {
-    log(T('logs.memorySaveFailed', { file, error: e.message }));
-  }
-}
-
-function saveHistory() {
-  return Promise.all([saveSnapshot(MEMORY_FILE, memory), saveSnapshot(ARCHIVE_FILE, archive)]);
-}
-
-// Tum sohbetlerin kalici arsivi (kirpilan mesajlar dahil). Hatirlama araci buradan arar.
-export const archive = new Map();
-
-export function loadArchive() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(ARCHIVE_FILE, 'utf8'));
-    for (const [jid, msgs] of Object.entries(raw)) archive.set(jid, msgs);
-  } catch {}
-  for (const [jid, msgs] of memory) {
-    if (!archive.has(jid)) archive.set(jid, msgs.map((m) => ({ role: m.role, content: m.content })));
-  }
-}
-
-function summaryPath(key) {
-  return `hafiza-ozet-${key}.txt`;
-}
-
-function pendingPath(key) {
-  return `hafiza-bekleyen-${key}.json`;
-}
-
-function readTextFile(file) {
-  try {
-    return fs.readFileSync(file, 'utf8').trim();
-  } catch {
-    return '';
-  }
-}
-
-function loadPending(key) {
-  try {
-    const arr = JSON.parse(fs.readFileSync(pendingPath(key), 'utf8'));
-    return Array.isArray(arr) ? arr : [];
-  } catch {
-    return [];
-  }
-}
-
-function savePending(key, arr) {
-  try {
-    fs.writeFileSync(pendingPath(key), JSON.stringify(arr));
-  } catch {}
-}
-
-// Arşiv mesajları değişmez. Türkçe küçük harf dönüşümünü her aramada tekrarlama.
-const normalizedArchives = new WeakMap();
-
-function searchMessages(msgs, query, end = msgs.length) {
-  const words = String(query || '').toLocaleLowerCase('tr-TR').split(/[^a-zçğıöşü0-9]+/i).filter((w) => w.length >= 3);
-  if (!words.length) return null;
-  const stems = words.map((w) => (w.length >= 5 ? w.slice(0, 4) : w));
-  let normalized = normalizedArchives.get(msgs);
-  if (!normalized) {
-    normalized = new Array(msgs.length);
-    normalizedArchives.set(msgs, normalized);
-  }
-  // Yeniden eskiye tara. Eşitlikte yeni mesajı tut, en fazla 10 adayı sırala.
-  const hits = [];
-  for (let i = end - 1; i >= 0; i--) {
-    const m = msgs[i];
-    let text = normalized[i];
-    if (text === undefined) {
-      const raw = messageText(m);
-      // Türkçeye özel büyük I/İ yoksa ICU yerel ayar aramasını atla.
-      text = /[Iİ]/.test(raw) ? raw.toLocaleLowerCase('tr-TR') : raw.toLowerCase();
-      normalized[i] = text;
-    }
-    let score = 0;
-    for (const term of stems) if (text.includes(term)) score++;
-    if (!score || (hits.length === 10 && hits[9].score >= score)) continue;
-    const pos = hits.findIndex((hit) => hit.score < score);
-    hits.splice(pos < 0 ? hits.length : pos, 0, { i, score, m });
-    if (hits.length > 10) hits.pop();
-    if (hits.length === 10 && hits[9].score === stems.length) break;
-  }
-  return hits.sort((a, b) => a.i - b.i);
-}
-
 // OP sohbetindeki [Sahip] etiketli mesajlar hesap sahibine, [OP] etiketli ya da etiketsiz mesajlar OP kisiye aittir.
 function speakerOf(m) {
   if (m.role !== 'user') return T('system.assistantSpeaker');
@@ -528,14 +429,13 @@ function toModelMessages(history, isOpChat) {
 
 function formatHits(picked) {
   return picked
-    .map(({ m }) => `${speakerOf(m)}: ${messageText(m).slice(0, 400)}`)
+    .map((m) => `${speakerOf(m)}: ${messageText(m).slice(0, 400)}`)
     .join('\n')
     .slice(0, 3000);
 }
 
 export function recallArchive(jid, query) {
-  const all = archive.get(jid) || [];
-  const hits = searchMessages(all, query);
+  const hits = store.recall(jid, query);
   if (!hits) return T('tools.recallNoTerm');
   if (!hits.length) return T('tools.recallNoHits');
   return formatHits(hits);
@@ -544,14 +444,10 @@ export function recallArchive(jid, query) {
 // OP kisinin mesajina otomatik olarak eski sohbetlerden ilgili alintilari ekler.
 // Boylece model arac cagirmayi unutsa bile eski sohbeti hatirlar.
 function autoRecallText(jid, query, currentHistoryLen) {
-  const all = archive.get(jid) || [];
-  const olderCount = Math.max(0, all.length - currentHistoryLen);
-  if (!olderCount) return '';
-  // Kisa tut: mesajin sonuna eklendigi icin her cevapta yeniden islenir, uzun olursa cevabi yavaslatir.
-  const hits = searchMessages(all, query, olderCount);
+  const hits = store.recall(jid, query, currentHistoryLen, 6);
   if (!hits?.length) return '';
-  return hits.slice(0, 6)
-    .map(({ m }) => `${speakerOf(m)}: ${messageText(m).slice(0, 220)}`)
+  return hits
+    .map((m) => `${speakerOf(m)}: ${messageText(m).slice(0, 220)}`)
     .join('\n')
     .slice(0, 1400);
 }
@@ -610,14 +506,17 @@ export function buildSystemContent(pushName, ids, isSelfChat) {
     : isOp && CONFIG.opSystemPrompt
       ? CONFIG.opSystemPrompt
       : CONFIG.systemPrompt;
-  const summaryText = isOp ? readTextFile(summaryPath(contactSlotKey(ids, isSelfChat))) : '';
+  const summaryText = isOp ? store.summary(contactSlotKey(ids, isSelfChat)) : '';
   const summaryBlock = summaryText ? T('system.summaryBlock', { ...names, summary: summaryText }) : '';
   // OP sohbetinde iki kisi yazdigi icin WhatsApp adi satiri sabit tutulmaz; onbellek her mesajda bozulmasin.
   const whoLine = isSelfChat || !isOp ? T('system.whoLine', { ...names, name: pushName }) : '';
   return `${basePrompt}${T('system.ownerLine', { ...names, owner: ownerName })}${aboutLine}${summaryBlock}${whoLine}${roleLine}`;
 }
 
-const SLOT_FILE = 'warmup.bin';
+let tag = cacheTag(profiles.active);
+const kv = { hits: 0, restores: 0, misses: 0, saves: 0, failures: 0, retryAt: 0 };
+const recentPerformance = [];
+let retryWarmup;
 const SLOT_DIR = CONFIG.slotDir || 'C:/LocalAI/llama.cpp/slot-cache';
 let modelReady = false;
 let prepareStarted = false;
@@ -673,18 +572,16 @@ async function clearChatBySlotKey(jid, slotKey) {
   // Devam eden LLM turu bitmeden slot dosyalarini silme.
   return runLlmTurn(async () => {
     if (slotKey && (activeSlotKey === slotKey || maintenance?.slotKey === slotKey)) cancelMaintenance();
-    memory.delete(jid);
-    archive.delete(jid);
-    await saveHistory();
-    if (slotKey) {
-      await runSlotOp(async () => {
-        removeFiles([summaryPath(slotKey), pendingPath(slotKey), path.join(SLOT_DIR, slotFileName(slotKey))]);
+    await runSlotOp(async () => {
+      store.clear(jid, slotKey);
+      if (slotKey) {
+        purgeFiles(slotKey);
         if (activeSlotKey === slotKey) {
           activeSlotKey = null;
           slotDirty = false;
         }
-      });
-    }
+      }
+    });
   });
 }
 
@@ -701,21 +598,20 @@ export async function runCommand(cmd, ctx) {
     const t = Date.now();
     let server = T('commands.statusServerDown');
     try {
-      const res = await fetch(`${CONFIG.serverUrl}/health`, { signal: AbortSignal.timeout(2500) });
+      const res = await fetch(`${profiles.active.serverUrl}/health`, { signal: AbortSignal.timeout(2500) });
       const body = await res.json().catch(() => ({}));
       if (res.ok && String(body.status || '').toLowerCase() === 'ok') {
         server = T('commands.statusServerOk', { ms: Date.now() - t });
       }
     } catch {}
     const slotKey = contactSlotKey(ids, isSelfChat);
-    const history = (memory.get(jid) || []).length;
-    const archived = (archive.get(jid) || []).length;
-    const summary = readTextFile(summaryPath(slotKey)) ? T('commands.statusSummaryYes') : T('commands.statusSummaryNo');
+    const { recent: history = 0, archived = 0 } = store.chat(jid) || {};
+    const summary = store.summary(slotKey) ? T('commands.statusSummaryYes') : T('commands.statusSummaryNo');
     const pcLine = isOwnerTurn
       ? T('commands.statusPcLine', { state: PC_TOOLS_ENABLED ? T('commands.statusPcOn') : T('commands.statusPcOff') })
       : '';
     return T('commands.status', {
-      model: CONFIG.model,
+      model: profiles.active.model,
       server,
       queue: queuedMessages(),
       history,
@@ -741,12 +637,32 @@ function contactSlotKey(ids, isSelfChat) {
 }
 
 function slotFileName(key) {
-  return `slot-${key}.bin`;
+  return `slot-${key}-${tag}.bin`;
+}
+
+// A chat deletion affects every model, a cache reset only the selected model.
+function purgeFiles(key) {
+  if (!fs.existsSync(SLOT_DIR)) return;
+  for (const filename of fs.readdirSync(SLOT_DIR)) {
+    const slot = /^slot-([\w-]+)-([a-f0-9]{16})\.bin$/.exec(filename);
+    const match = key
+      ? slot?.[1] === key || filename === 'slot-' + key + '.bin'
+      : slot?.[2] === tag || filename === 'warmup-' + tag + '.bin';
+    if (match) fs.unlinkSync(path.join(SLOT_DIR, filename));
+  }
+}
+
+// A server without the slot API can still reuse prompt prefixes in memory.
+// Avoid repeating failed disk requests on every turn and contact change.
+function slotRequestFailed(status) {
+  kv.failures++;
+  if ([404, 405, 501].includes(status)) kv.retryAt = Date.now() + 60_000;
 }
 
 // Kayitli slot KV'sini geri yukler; boylece sistem promptu ve gecmis CPU'da yeniden islenmez.
 // Dosya yoksa sunucuya hic sormayiz: basarisiz geri yukleme slot 0'daki mevcut KV'yi siliyor.
 async function restoreSlotFile(filename, label) {
+  if (!profiles.active.cache || Date.now() < kv.retryAt) return false;
   const full = path.join(SLOT_DIR, filename);
   try {
     if (!fs.existsSync(full) || fs.statSync(full).size === 0) return false;
@@ -754,71 +670,91 @@ async function restoreSlotFile(filename, label) {
     return false;
   }
   const t = Date.now();
-  const res = await fetch(`${CONFIG.serverUrl}/slots/0?action=restore`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filename }),
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!res.ok) return false;
-  const data = await res.json().catch(() => ({}));
-  if (!data.n_restored) return false;
-  log(T('logs.slotLoaded', { label, tokens: data.n_restored, seconds: ((Date.now() - t) / 1000).toFixed(1) }));
-  return true;
+  try {
+    const res = await fetch(`${profiles.active.serverUrl}/slots/0?action=restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) {
+      slotRequestFailed(res.status);
+      return false;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!data.n_restored) throw new Error('Empty slot');
+    log(T('logs.slotLoaded', { label, tokens: data.n_restored, seconds: ((Date.now() - t) / 1000).toFixed(1) }));
+    return true;
+  } catch {
+    slotRequestFailed();
+    return false;
+  }
 }
 
 async function saveSlotFile(filename, label) {
+  if (!profiles.active.cache || Date.now() < kv.retryAt) return false;
   try {
-    const res = await fetch(`${CONFIG.serverUrl}/slots/0?action=save`, {
+    const res = await fetch(`${profiles.active.serverUrl}/slots/0?action=save`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ filename }),
       signal: AbortSignal.timeout(30000),
     });
-    if (res.ok) {
-      const data = await res.json().catch(() => ({}));
-      if (data.n_saved > 0) {
-        log(T('logs.slotSaved', { label, tokens: data.n_saved }));
-        return true;
-      }
+    if (!res.ok) {
+      slotRequestFailed(res.status);
+      return false;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (data.n_saved > 0) {
+      kv.saves++;
+      log(T('logs.slotSaved', { label, tokens: data.n_saved }));
+      return true;
     }
   } catch (e) {
     log(T('logs.slotSaveFailed', { error: e?.message || e }));
   }
+  slotRequestFailed();
+  return false;
 }
 
 // Kisi degisince: onceki kisinin hafizasini kaydeder, yeni kisinin hafizasini yukler.
 async function useContactSlot(key) {
   cancelMaintenance();
   await slotChain;
-  if (activeSlotKey === key) return;
+  if (!profiles.active.cache) return;
+  if (activeSlotKey === key) {
+    kv.hits++;
+    return;
+  }
   await runSlotOp(async () => {
     if (activeSlotKey === key) return;
     if (slotDirty && activeSlotKey) {
       await saveSlotFile(slotFileName(activeSlotKey), activeSlotKey);
     }
     slotDirty = false;
-    activeSlotKey = null;
-    if (key === 'warmup') {
-      activeSlotKey = 'warmup';
+    const filename = slotFileName(key);
+    if (activeSlotKey === 'warmup' && !fs.existsSync(path.join(SLOT_DIR, filename))) {
+      kv.misses++;
       return;
     }
-    let ok = await restoreSlotFile(slotFileName(key), key);
+    activeSlotKey = null;
+    let ok = await restoreSlotFile(filename, key);
     if (!ok) {
+      kv.misses++;
       // Kisi dosyasi yok ya da bozuk; temel hafizaya don ki sistem promptu yeniden islenmesin.
-      ok = await restoreSlotFile(SLOT_FILE, T('logs.modelLabel'));
+      ok = await restoreSlotFile('warmup-' + tag + '.bin', T('logs.modelLabel'));
       activeSlotKey = ok ? 'warmup' : null;
       return;
     }
+    kv.restores++;
     activeSlotKey = key;
   });
 }
 
 // OP kisi icin eski sohbetlerin ozetini uretir; kirpilan mesajlar biriktikce gunceller.
 export async function updateSummary(key, signal) {
-  const pending = loadPending(key);
+  const { pending, summary: old } = store.notes(key);
   if (!pending.length) return '';
-  const old = readTextFile(summaryPath(key));
   // Uzun süre boşta kalmayan sohbetlerde biriken özet istemini sınırlı tut.
   const batch = pending.slice(0, Math.max(20, Number(CONFIG.opSummaryBatch) || 10));
   const lines = batch
@@ -838,8 +774,7 @@ export async function updateSummary(key, signal) {
     if (signal?.aborted) return '';
     const text = cleanAnswer(data?.choices?.[0]?.message?.content);
     if (!text) return '';
-    fs.writeFileSync(summaryPath(key), text);
-    savePending(key, pending.slice(batch.length));
+    store.setNotes(key, text, pending.slice(batch.length));
     log(T('logs.summaryUpdated', { seconds: ((Date.now() - t) / 1000).toFixed(1), chars: text.length }));
     return text;
   } catch (e) {
@@ -852,11 +787,12 @@ export async function updateSummary(key, signal) {
 // Geçmiş ve arşiv bundan bağımsız olarak her turda kalıcı hale gelir.
 function scheduleMaintenance(slotKey, history, opts) {
   clearTimeout(idleTimer);
-  activeSlotKey = slotKey;
-  slotDirty = true;
+  activeSlotKey = profiles.active.cache ? slotKey : null;
+  slotDirty = profiles.active.cache;
+  if (!slotDirty && !opts.summarize) return;
   const schedule = () => {
     idleTimer = setTimeout(() => {
-      if (activeSlotKey !== slotKey) return;
+      if (profiles.active.cache && activeSlotKey !== slotKey) return;
       // Başka sohbetler sırada bekliyorsa bakımı onlar bitince yap.
       if (queuedMessages()) {
         schedule();
@@ -867,13 +803,13 @@ function scheduleMaintenance(slotKey, history, opts) {
       runSlotOp(async () => {
         const { signal } = controller;
         try {
-          if (signal.aborted || activeSlotKey !== slotKey) return;
+          if (signal.aborted || (profiles.active.cache && activeSlotKey !== slotKey)) return;
           if (opts.prefetch || opts.summarize) {
             // Özet veya yarım kalmış bir istek kişi slotu olarak kaydedilmemeli.
             activeSlotKey = null;
             slotDirty = false;
             if (opts.summarize) await updateSummary(slotKey, signal);
-            if (signal.aborted) return;
+            if (signal.aborted || !profiles.active.cache) return;
             const t = Date.now();
             const system = buildSystemContent(opts.pushName, opts.ids, opts.isSelfChat);
             await callLLM([
@@ -905,11 +841,12 @@ async function warmup(attempt = 1) {
   try {
     const content = buildSystemContent(OWNER_LABEL, [], true);
     const t = Date.now();
-    const res = await fetch(`${CONFIG.serverUrl}/v1/chat/completions`, {
+    const res = await fetch(`${profiles.active.serverUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: CONFIG.model,
+        model: profiles.active.model,
+        cache_prompt: profiles.active.cache || undefined,
         messages: [{ role: 'system', content }, { role: 'user', content: 'merhaba' }],
         tools: toolsFor(false, true),
         tool_choice: 'auto',
@@ -923,11 +860,14 @@ async function warmup(attempt = 1) {
     await res.json();
     modelReady = true;
     log(T('logs.warmupDone', { seconds: ((Date.now() - t) / 1000).toFixed(0) }));
-    activeSlotKey = 'warmup';
-    await saveSlotFile(SLOT_FILE, T('logs.warmupLabel'));
+    activeSlotKey = profiles.active.cache ? 'warmup' : null;
+    await saveSlotFile('warmup-' + tag + '.bin', T('logs.warmupLabel'));
   } catch (e) {
     if (attempt < 90) {
-      setTimeout(() => runLlmTurn(() => runSlotOp(() => warmup(attempt + 1))), 2000);
+      const expected = tag;
+      retryWarmup = setTimeout(() => runLlmTurn(() => {
+        if (expected === tag) return runSlotOp(() => warmup(attempt + 1));
+      }), 2000);
     } else {
       log(T('logs.warmupSkipped', { error: e?.message || e }));
     }
@@ -939,7 +879,7 @@ async function prepareModel() {
   if (modelReady || prepareStarted) return;
   prepareStarted = true;
   try {
-    if (await restoreSlotFile(SLOT_FILE, 'Model')) {
+    if (await restoreSlotFile('warmup-' + tag + '.bin', 'Model')) {
       modelReady = true;
       if (!activeSlotKey) activeSlotKey = 'warmup';
       return;
@@ -950,9 +890,10 @@ async function prepareModel() {
 }
 
 async function callLLM(messages, isOp = false, maxTokens = CONFIG.maxReplyTokens, includeTools = true, overrides = {}, isSelfChat = false, signal) {
-  // llama-server (OpenAI uyumlu uc nokta). Model adi config.json'dan gelir.
+  // Model ve sunucu adresi aynı etkin profilden gelir.
   const body = {
-    model: CONFIG.model,
+    model: profiles.active.model,
+    cache_prompt: profiles.active.cache || undefined,
     messages,
     // Gemma 4 onerilen ornekleme + tekrar cezasi: ayni kaliplari tekrar etmesini engeller.
     temperature: 1.0,
@@ -972,7 +913,7 @@ async function callLLM(messages, isOp = false, maxTokens = CONFIG.maxReplyTokens
   }
   let res;
   try {
-    res = await fetch(`${CONFIG.serverUrl}/v1/chat/completions`, {
+    res = await fetch(`${profiles.active.serverUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -1084,12 +1025,12 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
   const slotMs = Date.now() - startedAt;
   // Hatalı veya yarım kalmış bir üretimi başka bir sohbet için diske yazma.
   slotDirty = false;
-  const history = memory.get(jid) || [];
+  activeSlotKey = null;
+  const history = store.history(jid);
   const systemContent = buildSystemContent(pushName, ids, isSelfChat);
   // OP sohbetinde her mesaj yazan kisiyle etiketlenir; model sahip ile OP kisiyi karistirmasin.
   const labeledText = isOp ? (isOwner ? `[${OWNER_LABEL}]: ${userText}` : `[${OP_NAME}]: ${userText}`) : userText;
   const recallText = isOpTurn ? autoRecallText(jid, userText, history.length) : '';
-  // config.json'daki opTurnNote (varsa) OP kisinin her mesajina eklenir; yoksa varsayilan not kullanilir.
   // config.json'daki opTurnNote (varsa) OP kisinin her mesajina eklenir; yoksa texts.defaultOpTurnNote kullanilir.
   const opTurnNote = CONFIG.opTurnNote || T('defaultOpTurnNote', { op: OP_NAME, owner: OWNER_NAME, ownerLabel: OWNER_LABEL });
   const styleNote = isOpTurn ? `\n\n${opTurnNote}` : '';
@@ -1172,12 +1113,8 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
     throw e;
   }
 
-  history.push({ role: 'user', content: labeledText });
-  history.push({ role: 'assistant', content: answer });
-  // Kalici arsive her mesaji ekle; kirpilanlar da burada kalir.
-  const ar = archive.get(jid) || [];
-  ar.push({ role: 'user', content: labeledText }, { role: 'assistant', content: answer });
-  archive.set(jid, ar);
+  const turn = [{ role: 'user', content: labeledText }, { role: 'assistant', content: answer }];
+  history.push(...turn);
   // Tam turlar halinde toplu kırp. Sonraki mesajların ortak önekini koru.
   const normalLimit = Number.isInteger(CONFIG.maxHistoryMessages) ? Math.max(0, CONFIG.maxHistoryMessages) : 8;
   const maxHist = isOp ? Math.max(2, Number(CONFIG.opMaxHistoryMessages) || normalLimit) : normalLimit;
@@ -1185,19 +1122,15 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
     ? Math.min(maxHist, Math.max(normalLimit, maxHist - (Number(CONFIG.opTrimBatch) || 10)))
     : Math.min(maxHist, Math.max(2, maxHist - 2));
   const removed = history.length > maxHist ? history.splice(0, 2 * Math.ceil((history.length - lowHist) / 2)) : [];
-  memory.set(jid, history);
-  await saveHistory();
-  log(T('logs.reply', { seconds: ((Date.now() - startedAt) / 1000).toFixed(1), tokens: usedTokens, chars: answer.length }));
-  let summarize = false;
-  if (isOp) {
-    // Ertelenen özet bir sonraki boşlukta, yeni kırpma olmasa da denenir.
-    const pending = loadPending(slotKey);
-    if (removed.length) {
-      pending.push(...removed);
-      savePending(slotKey, pending);
-    }
-    summarize = pending.length >= (CONFIG.opSummaryBatch || 10);
+  try {
+    store.append(jid, slotKey, turn, history, isOp ? removed : []);
+  } catch (e) {
+    log(T('logs.memorySaveFailed', { file: 'memory.sqlite', error: e.message }));
+    removeFiles(screenshots);
+    throw e;
   }
+  log(T('logs.reply', { seconds: ((Date.now() - startedAt) / 1000).toFixed(1), tokens: usedTokens, chars: answer.length }));
+  const summarize = isOp && store.pendingCount(slotKey) >= (CONFIG.opSummaryBatch || 10);
   scheduleMaintenance(slotKey, history, {
     prefetch: removed.length > 0 || usedTool, summarize, isOp, pushName, ids, isSelfChat,
   });
@@ -1214,6 +1147,7 @@ function modelMetrics(timings, slotMs) {
     ? timings.reduce((total, t) => total + t.predicted_per_second * t.predicted_ms, 0) / predictedMs
     : null;
   return {
+    modelId: profiles.active.id,
     requests: timings.length,
     slotMs,
     promptMs: sum('prompt_ms'),
@@ -1426,8 +1360,10 @@ async function processChatItem(item) {
     }
   }
   if (!captionSent) await reply(sock, jid, answer, msg);
-  if (metrics) {
+  if (metrics && metrics.modelId === profiles.active.id) {
     lastPerformance = { ...metrics, totalMs: Date.now() - jobs[0].receivedAt };
+    recentPerformance.push(lastPerformance);
+    if (recentPerformance.length > 30) recentPerformance.shift();
     log('[perf]', JSON.stringify(lastPerformance));
   }
   await sock.sendPresenceUpdate('paused', jid).catch(() => {});
@@ -1521,41 +1457,67 @@ export async function handleMessage(sock, msg) {
 }
 
 function adminStatus() {
+  const database = store.stats();
   return {
+    database,
+    cache: { ...kv, enabled: profiles.active.cache, dirty: slotDirty, busy: !!maintenance },
+    recentPerformance,
+    activeModel: profiles.active.id,
     whatsappConnected: waConnected,
     whatsappAccount: waAccount,
-    model: CONFIG.model,
-    serverUrl: CONFIG.serverUrl,
+    model: profiles.active.model,
+    serverUrl: profiles.active.serverUrl,
     modelReady,
     activeSlot: activeSlotKey || '',
     queuedMessages: queuedMessages(),
     lastPerformance,
     pcToolsEnabled: PC_TOOLS_ENABLED,
     replyInGroups: CONFIG.replyInGroups === true,
-    memoryChats: memory.size,
-    archiveChats: archive.size,
+    memoryChats: database.recentChats,
+    archiveChats: database.chats,
     uptimeSeconds: Math.floor(process.uptime()),
   };
 }
 
-function adminChats() {
-  const ids = new Set([...memory.keys(), ...archive.keys()]);
-  return [...ids].sort().map((jid) => {
-    const recent = memory.get(jid) || [];
-    const all = archive.get(jid) || recent;
-    const last = all[all.length - 1];
-    return {
-      jid,
-      recent: recent.length,
-      archived: (archive.get(jid) || []).length,
-      lastRole: last?.role || '',
-      lastMessage: last ? String(last.content || '').replace(/\s+/g, ' ').slice(0, 120) : '',
-    };
+function modelList() {
+  return { profiles: profiles.list(), active: profiles.active.id };
+}
+
+export async function manageModel(action, data) {
+  if (action === 'discover') return profiles.discover(data.serverUrl);
+  if (action === 'check') return profiles.check(profiles.find(data.id));
+  return runLlmTurn(async () => {
+    if (action === 'save') profiles.save(data);
+    else if (action === 'remove') profiles.remove(data.id);
+    else if (action === 'activate' || action === 'reset') {
+      const target = profiles.find(data.id);
+      if (action === 'activate') await profiles.check(target);
+      else if (target.id !== profiles.active.id) throw modelError('modelLocked', 409);
+      cancelMaintenance();
+      await slotChain;
+      clearTimeout(retryWarmup);
+      if (action === 'activate') {
+        if (slotDirty && activeSlotKey) await saveSlotFile(slotFileName(activeSlotKey), activeSlotKey);
+        profiles.select(target);
+        tag = cacheTag(target);
+        recentPerformance.length = 0;
+        lastPerformance = null;
+      } else {
+        purgeFiles();
+      }
+      activeSlotKey = null;
+      slotDirty = false;
+      modelReady = false;
+      for (const key of Object.keys(kv)) kv[key] = 0;
+    } else throw modelError('badModel');
+    return modelList();
   });
 }
 
 function adminSlotKeyFor(jid) {
   if (adminJidSlots.has(jid)) return adminJidSlots.get(jid);
+  const saved = store.chat(jid)?.slot;
+  if (saved) return saved;
   const id = jidId(jid);
   if ([waAccount, waLid].filter(Boolean).some((x) => jidId(x) === id)) return 'self';
   const opChatIdList = Array.isArray(CONFIG.opChatIds) ? CONFIG.opChatIds : Array.isArray(CONFIG.semaChatIds) ? CONFIG.semaChatIds : [];
@@ -1629,7 +1591,10 @@ export function startAdmin() {
     configPath: path.join(ROOT, 'config.json'),
     logFile: path.join(ROOT, LOG_FILE),
     getStatus: adminStatus,
-    getChats: adminChats,
+    getChats: () => store.chats(),
+    searchMemory: args => store.search(args),
+    getModels: modelList,
+    manageModel,
     clearChat: clearChatFromAdmin,
     restartBot,
     onLog: (key, vars) => log(T(key, vars)),
@@ -1695,9 +1660,7 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   process.on('uncaughtException', (e) => log(T('logs.uncaughtError', { error: e?.stack || e })));
   process.on('unhandledRejection', (e) => log(T('logs.unhandledRejection', { error: e?.stack || e })));
-  loadMemory();
-  loadArchive();
-  log(T('logs.start', { model: CONFIG.model }));
+  log(T('logs.start', { model: profiles.active.model }));
   for (const line of configNotices()) log(line);
   startAdmin();
   runSlotOp(prepareModel).catch(() => {});

@@ -21,16 +21,16 @@ Varsayılan komutlar ve araçlar Türkçedir; kişiliği ve üslubu `config.json
     Başarılı sorgular için bellekte en fazla 128 kayıt tutulur. Haberler 30 saniye, genel aramalar 60 saniye, hava durumu 2 dakika ve konumlar 1 saat boyunca yeniden kullanılır. Başarısız veya boş sonuçlar bir sonraki istekte tekrar denenir.
   - `recall_memory`: tüm sohbet arşivinde eski detayları arar. OP sohbetinde kullanılır.
   - `pc_run` ve `pc_screenshot` (yalnızca Windows, yalnızca hesap sahibi, **varsayılan olarak kapalı**): PowerShell komutu çalıştırır ve ekran görüntüsü alır; ekran görüntüsü WhatsApp'a fotoğraf olarak gider. Açmak için `config.json` içinde `enablePcTools: true` yap.
-- **Bellek**: her sohbet için son mesajlar (`memory.json`), tam arşiv (`arsiv.json`) ve OP sohbeti için dönen özet (`hafiza-ozet-*.txt`).
+- **SQLite hafızası** her sohbetin son mesajlarını, arşivini ve OP özetini saklar. FTS5 dizini Türkçe kelimeleri arar.
 - **KV önbelleği**: bot llama.cpp slot durumunu kaydeder ve geri yükler; böylece sistem promptu ve geçmiş her mesajda baştan işlenmez.
 - **Tekrarı önleme**: bot son cevaplarını kontrol eder ve tekrarlanan cevabı bir kez daha yazdırır.
 - **Sohbet komutları**: `.yardim`, `.durum` ve `.hafiza sil` (yalnızca sahip, onay ister).
-- **İsteğe bağlı yönetim arayüzü**: varsayılan olarak kapalı. Açıldığında yalnızca `127.0.0.1` üzerinde dinler, `adminToken` ister; durum, sohbetler ve logları gösterir, `config.json` dosyasını düzenlemeye, bir sohbetin hafızasını silmeye ve botu yeniden başlatmaya izin verir.
+- **Yerel yönetim paneli** ile performansı izle, arşivde ara ve model profilleri arasında geçiş yap. Panel varsayılan olarak kapalıdır ve `adminToken` ister.
 - **Sohbet başına kuyruk ve birleştirme**: her sohbetin kendi kuyruğu vardır; bir sohbetteki yavaş cevap ya da mesaj yığılması diğer sohbetlerdeki komutları ve mesaj işlemeyi bekletmez. Aynı sohbette aynı kişinin art arda gönderdiği düz metin mesajları kısa bir beklemeden sonra tek cevapta birleştirilir (`mergeDelayMs`, varsayılan 350 ms). llama-server tek slotla (`-np 1`) çalışırken model cevapları yine sırayla üretilir. Her LLM isteğinin bir zaman aşımı vardır (`llmTimeoutMs`, varsayılan 240000 ms); süre dolunca bot yedek cevabı gönderir ve kuyruk çalışmaya devam eder.
 
 ## Gereksinimler
 
-- **Node.js 20 veya üzeri**.
+- **Node.js 20 veya üzeri**. Windows için Node.js 24 LTS x64 önerilir. `better-sqlite3` için hazır paket bulunamazsa kurulum Python ve Visual Studio C++ derleme araçlarını gerektirir.
 - OpenAI uyumlu `/v1/chat/completions` uç noktası olan **llama.cpp `llama-server`**.
   - **Araç çağırmayı** destekleyen bir sohbet modeli ve görseller için uyumlu bir **mmproj** dosyası kullan.
   - Örnek ayar `gemma-4-26B-A4B-it-uncensored-Q4_K_M.gguf` ve `mmproj-gemma-4-26B-A4B-it-Q8_0.gguf` modelini kullanır; takma adı `gemma4-26b`.
@@ -186,7 +186,7 @@ npm run doctor
 
 Tanılama `OK`, `WARN` ve `FAIL` satırları yazar; bir kontrol başarısızsa çıkış kodu 1 olur. Kontroller:
 
-- Node.js sürümü ve kurulu bağımlılıklar.
+- Node.js sürümü, bağımlılıklar, SQLite ve FTS5 desteği. Veritabanı varsa seçili model profili ve arama dizini de kontrol edilir.
 - `config.json`: geçerli JSON, zorunlu alanlar, promptlar, boş izin listeleri, `opIds` listesinin `allowedIds` içinde olması, `opChatIds` ve bilgisayar araçları durumu.
 - Yönetim arayüzü: `adminEnabled` `true` iken `adminToken` boş değil mi, `adminPort` geçerli mi (1-65535, varsayılan 8787) ve panel `http://127.0.0.1:<port>` adresinde yanıt veriyor mu bakar. Kapalıyken panelin kapalı olduğunu yazar.
 - llama-server: `/health`, `/v1/models` içindeki model takma adı ve `/props` (veya `--model <yol>`) ile model dosyası yolu.
@@ -196,7 +196,7 @@ Başka bir ayar dosyasını kontrol etmek için `node doctor.js --config <dosya>
 
 ## CPU performansı ve ölçüm
 
-Eski `config.json` ayarları korunur. Önceki bekleme süresini kısaltmak için `"mergeDelayMs": 1500` değerini `350` yapıp botu yeniden başlat. Normal sohbetlerde son mesajlar sınırı aşılınca mümkünse iki soru-cevap çifti birden çıkarılır. Tam geçmiş `arsiv.json` içinde kalır.
+Eski `config.json` ayarları korunur. Önceki bekleme süresini kısaltmak için `"mergeDelayMs": 1500` değerini `350` yapıp botu yeniden başlat. Normal sohbetlerde son mesajlar sınırı aşılınca mümkünse iki soru-cevap çifti birden çıkarılır. Tam geçmiş `memory.sqlite` içinde kalır.
 
 Bot yanıtı göndermek için slot kaydını beklemez. Boşta kaldığında gerekirse sonraki istemi hazırlar ve son slotu kaydeder. Yeni bir istek arka plandaki model çalışmasını iptal eder. Yarım bir önbellek kaydedilmez. Sohbet değişirken henüz kaydedilmemiş aktif slot diske yazılır. Zorla kapatmada son KV kaydı eksik kalırsa model geçmişi yeniden işler.
 
@@ -207,6 +207,16 @@ Bot son 2048 kabul edilen mesajın kimliğini bellekte tutar. Aynı bildirim tek
 Komut 4, 5, 6, 8 ve 12 iş parçacığını işlemci sınırları içinde üçer kez dener. Üretim iş parçacıkları `-C` maskesindeki çekirdeklerle sınırlıdır (varsayılan `0x555`: altı fiziksel çekirdek); istem iş parçacıkları toplu iş maskesiyle sınırlıdır (`-Cb 0xFFF`: on iki). Başka bir işlemci düzeni için `CPU_MASK` ve `BATCH_CPU_MASK` değişkenlerini ayarla. Komut istem işleme ve üretim için ayrı sonuçları seçer, ardından `-b` ve `-ub` değerlerini karşılaştırır. Sonuçlar iki maske ile birlikte yerel `llama-cpu.json` dosyasına yazılır. `start-llama.cmd` ve `start-llama-hidden.vbs` eşleşen profili sonraki açılışta, dosya yoksa aynı varsayılanları kullanır. Profil `-ngl 0` ayarını uygular. GPU'ya veya eski ayarlara dönmek için dosyayı yeniden adlandır. Model, 16384 bağlam uzunluğu ve tek slot ayarı korunur.
 
 Yönetim panelinin Durum sekmesi ve `bot.log` içindeki `[perf]` satırı son model yanıtını gösterir. `totalMs` ilk mesajdan WhatsApp gönderim işlemi bitene kadar geçen süredir. `queueMs` yalnızca ortak model kuyruğunu, `slotMs` slot bekleme ve değiştirmeyi ölçer. `promptMs`, `predictedMs`, `tokensPerSecond` ve `cachedTokens` sunucunun bildirdiği tüm model turlarını kapsar. Eksik değerler panelde çizgiyle gösterilir. Gerçek kazancı görmek için aynı sohbeti ısınmadan sonra aynı istemlerle karşılaştır.
+
+## SQLite geçişi ve yedekleme
+
+1. Botu durdur. Eski hafıza dosyalarını yedekle ve proje dizininde `npm ci` çalıştır. Var olan `config.json` dosyanı koru.
+2. `npm start` ile botu başlat. `memory-store.js` ilk açılışta `memory.json`, `arsiv.json`, `hafiza-ozet-*.txt` ve `hafiza-bekleyen-*.json` dosyalarını tek işlemde `memory.sqlite` içine aktarır. Büyük arşivlerde ilk dizinleme zaman alabilir. Geçersiz kayıtta işlem geri alınır. Hata mesajında belirtilen dosyayı düzeltip tekrar başlat.
+3. Mesaj sayılarını panelden kontrol et. Eski dosyalar yerinde kalır ve artık güncellenmez. `.hafiza sil` ve paneldeki silme işlemi eski yedekleri veya günlükleri temizlemez. Onları güvenli bir yere taşı. Eski dosyalar yerindeyken veritabanını silersen sonraki açılışta eski mesajlar yeniden aktarılır.
+
+Yedek alırken botu durdur ve `memory.sqlite` ile varsa `memory.sqlite-wal` ve `memory.sqlite-shm` dosyalarını birlikte kopyala. Dosyalar özel mesajları düz metin olarak içerir.
+
+Kendi diskinde ölçmek için `npm run bench:memory` çalıştır. `scripts/bench-memory.mjs` geçici bir klasöre 100 bin örnek mesaj aktarır. Arama, hatırlama ve yazma işlemlerinin medyan ve yüzde 95 gecikmesini milisaniye olarak verir. Botun kayıtlarına erişmez.
 
 ## Yönetim arayüzü (opsiyonel)
 
@@ -229,7 +239,24 @@ Yönetim arayüzü varsayılan olarak kapalıdır. İsteğe bağlı yerel bir mo
 3. Botu yeniden başlat. Logda `texts.logs.adminReady` satırı görünür (varsayılan: `Yonetim arayuzu hazir: http://127.0.0.1:8787`).
 4. Aynı bilgisayarda `http://127.0.0.1:8787` adresini aç ve tokenı gir.
 
-Arayüz varsayılan olarak İngilizcedir; sağ üst köşedeki dil seçici ile Türkçeye geçilir. API hata mesajları da seçilen dilde gelir. Arayüzdeki sekmeler: **Status** (durum: WhatsApp bağlantısı, model, kuyruk, hafıza sayıları), **Chats** (sohbetler: son/arşiv mesaj sayıları ve son mesaj; **Clear memory** sizden **Confirm delete** ile onay ister, sonra o sohbetin son hafızasını, arşivini, özetini ve kayıtlı slot önbelleğini siler), **Logs** (loglar: `bot.log` son satırları) ve **Settings** (ayarlar: `config.json` düzenleme; kaydetmek `config.json.bak` yedeği yazar, değişiklikler için üstteki **Restart bot** düğmesine bas). Üstteki **Restart bot** düğmesi ikinci bir tıklamayla (**Confirm restart**) onay ister, botu yeniden başlatır ve tekrar cevap verene kadar bekler. systemd veya launchd altında servis botu yeniden başlatır; `node index.js` ile elle çalıştırıldıysa bot aynı komutla yeni bir süreç başlatır ve eski süreci kapatır. API tokenı `Authorization: Bearer <token>` başlığıyla ister; örneğin `curl -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:8787/api/status`. Uzaktan erişim için portu dışarı açma, SSH tüneli kullan. `adminEnabled` `true` ve `adminToken` boşsa bot arayüzü başlatmaz ve loga `texts.logs.adminNoToken` yazar.
+Sağ üstteki dil seçici arayüzü ve API hata mesajlarını Türkçeye çevirir.
+
+- **Durum** sekmesinde son 30 yanıtın süresini, üretim hızını, kuyruğu, SQLite boyutunu ve KV sayaçlarını görebilirsin. RAM isabeti, botun aynı sohbetin slotunu kullanmasıdır. Gerçekte kullanılan token sayısını sunucunun bildirdiği `cachedTokens` gösterir.
+- **Sohbetler** sekmesinde mesaj sayıları ve son mesaj görünür. İkinci tıklamayla onayladığında seçili sohbetin geçmişi, arşivi, özeti, bekleyen mesajları ve tüm profillerdeki slot dosyaları silinir.
+- **Hafıza** sekmesinde sohbet seçebilir veya tüm arşivde arayabilirsin. En az üç karakterli kelimelerin hepsi aranır. Boş sorgu son mesajları gösterir. Her sayfada en fazla 40 kayıt gelir.
+- **Modeller** sekmesinde yerel profil ekle, bağlantıyı kontrol et, modeli değiştir veya etkin profilin KV dosyalarını temizle.
+- **Loglar** sekmesi `bot.log` dosyasının son satırlarını gösterir.
+- **Ayarlar** sekmesinde `config.json` kaydedildiğinde önceki sürüm `config.json.bak` dosyasına yazılır. Değişiklikleri uygulamak için **Botu yeniden başlat** düğmesine bas ve onayla. systemd veya launchd hizmeti yeniden başlatır. Elle başlattıysan bot aynı komutla yeni bir süreç açar.
+
+API isteklerinde `Authorization: Bearer <token>` kullan. Durumu kontrol etmek için `curl -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:8787/api/status` çalıştır. Uzak erişim için SSH tüneli kullan. Token boşsa panel açılmaz ve bot `texts.logs.adminNoToken` kaydı yazar.
+
+### Model profilleri ve KV önbelleği
+
+Önce yerel llama-server'ı başlat. **Modeller → Profil ekle** altında profil adını, sunucu adresini (örneğin `http://127.0.0.1:8081`) ve modelin takma adını gir. **Modelleri bul** düğmesi `/v1/models` listesini getirir. **Kontrol et** ile doğrula ve **Etkinleştir** düğmesine bas. `models.js` yeni profillerde yalnızca yerel adreslere izin verir. Geçiş, devam eden yanıt bittikten sonra gerçekleşir. Sunucuya ulaşılamazsa veya takma ad bulunamazsa mevcut seçim korunur.
+
+Bir defada tek profil etkindir. Tüm profiller aynı sohbet geçmişini kullanır. Seçim yeniden başlatıldığında korunur. Varsayılan ayarlara dönmek için `config.json` profilini etkinleştir. Panel mevcut sunuculara bağlanır. GGUF yükleme ve RAM yönetimi llama-server'a aittir. 32 GB RAM ile aynı anda tek büyük model çalıştırman önerilir.
+
+Slot kaydını yalnızca sunucuda `-np 1` kullanıyorsan ve `--slot-save-path` ile `slotDir` aynı dizini gösteriyorsa aç. Yeni profillerde varsayılan olarak kapalıdır. Profil, adres ve takma ada göre ayrı dosyalar kullanılır. Slot API'si desteklenmiyorsa disk istekleri 60 saniye duraklar. Aynı takma ad altında GGUF dosyasını değiştirirsen o profilin KV dosyalarını temizle.
 
 ## Sohbet komutları
 
@@ -243,7 +270,7 @@ Komut cevapları `config.json` içindeki `texts.commands` bölümünden (komut l
 
 ## Testler ve CI
 
-Depoda sahte bir yerel LLM sunucusu kullanan temel duman testleri (`test/smoke.test.mjs`) var. Testler ayrıca önbellek işlemlerini ve örnek ölçümlerle CPU profili seçimini (`test/optimize.test.mjs`) ve web önbelleğini (`test/web.test.mjs`) doğrular. Model, GPU veya WhatsApp hesabı gerekmez. Belge tutarlılık kontrolleri `scripts/check-docs.mjs` dosyasında.
+Depoda sahte bir yerel LLM sunucusu kullanan temel duman testleri (`test/smoke.test.mjs`) var. Testler ayrıca önbellek işlemlerini ve örnek ölçümlerle CPU profili seçimini (`test/optimize.test.mjs`) ve web önbelleğini (`test/web.test.mjs`) doğrular. Model, GPU veya WhatsApp hesabı gerekmez. Belge tutarlılık kontrolleri `scripts/check-docs.mjs` dosyasında. SQLite geçişi, arama ve model profilleri `test/memory.test.mjs` ile sınanır.
 
 ```bash
 npm install
@@ -283,15 +310,15 @@ WhatsApp mesajı ("." ile başlar)
 index.js (Baileys) ── mesajı etiketler (OP sohbetinde [Sahip]/[OP])
         |
         v
-llama-server /v1/chat/completions  <── memory.json + arsiv.json + özet
+llama-server /v1/chat/completions  <── memory.sqlite
         |
         v
 gelen mesajı alıntılayarak cevap (metin ve isteğe bağlı ekran görüntüsü)
 ```
 
-- Her sohbetin geçmişi `memory.json` içinde tutulur. Uzun sohbetler ayrıca `arsiv.json` dosyasına kaydedilir.
-- OP sohbetinde son pencereden çıkan eski mesajlar `hafiza-ozet-<id>.txt` dosyasında özetlenir ve sistem promptuna eklenir.
-- Bot her kişi için llama.cpp slot durumunu `slotDir` içinde kaydeder ve sonraki mesajdan önce geri yükler. Bu, CPU'da cevapları hızlı tutar.
+- Bot her turda yeni mesajları ve kısa sohbet bağlamını SQLite içine birlikte yazar. Arşivin tamamını belleğe yüklemez.
+- OP sohbetinde eski mesajlar özetlenip sistem istemine eklenir. Otomatik hatırlama yalnızca o sohbetin son mesajlar dışında kalan arşivini tarar.
+- Slot kaydı açıksa bot kişi ve model bazında KV dosyalarını `slotDir` içinde saklar.
 - Cevap son cevaplara çok benziyorsa bot modelden cevabı bir kez yeniden yazmasını ister.
 
 ## Çalışma anında oluşan dosyalar
@@ -301,10 +328,8 @@ gelen mesajı alıntılayarak cevap (metin ve isteğe bağlı ekran görüntüs�
 | `auth/` | WhatsApp oturumu. Gizli tut. |
 | `config.json` | Ayarların. Git'e girmez. |
 | `config.json.bak` | Önceki ayarın yedeği (kurulum sihirbazı ve yönetim arayüzü kaydı). |
-| `memory.json` | Her sohbet için son mesaj geçmişi. |
-| `arsiv.json` | Tam mesaj arşivi. |
-| `hafiza-ozet-*.txt` | OP sohbeti için dönen özet. |
-| `hafiza-bekleyen-*.json` | Özetlenmeyi bekleyen mesajlar. |
+| `memory.sqlite` | Mesajlar, arama dizini, özetler, bekleyen mesajlar, model profilleri ve seçim. |
+| `memory.sqlite-wal`, `memory.sqlite-shm` | SQLite işlem günlüğü ve paylaşılan bellek. |
 | `bot.log` | Log dosyası. |
 | `qr.png` | Cihaz bağlamak için geçici QR kodu. |
 | `slot-cache` dosyaları (`slotDir`) | llama.cpp KV önbellek dosyaları. |
@@ -372,7 +397,7 @@ Bunların hepsi `.gitignore` ile dışarıda tutulur. `config.json`, `auth/` ve 
 - **Varsayılan hava durumu konumu**: şehir adı olmayan hava durumu sorusunda `web.js` İstanbul'u kullanır. `web.js` içindeki `DEFAULT_PLACE` değerini değiştir.
 - **Cevap uzunluğu**: `maxReplyTokens` değerini değiştir. Promptlar da kısa cevap ister.
 - **Model**: `config.json` içindeki `model` ile başlatma betiğindeki `--alias` / `-m` değerlerini değiştir.
-- **Slot önbelleğini temizle**: modeli ya da sistem promptlarını değiştirdiysen ve cevaplar tuhaf geliyorsa veya bot açılışta takılıyorsa botu durdur, `slotDir` içindeki dosyaları (`slot-*.bin`, `warmup.bin`) sil ve tekrar başlat. Önbellek yeniden oluşturulur.
+- **KV önbelleği** için Modeller sekmesinden etkin profilin dosyalarını temizle. Panel açılamıyorsa botu durdur, `slotDir` dizinindeki `slot-*.bin` ve `warmup-*.bin` dosyalarını kaldırıp botu yeniden başlat. Eski `warmup.bin` artık kullanılmaz.
 
 ## Sorun giderme
 
