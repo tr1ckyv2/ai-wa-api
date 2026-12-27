@@ -186,6 +186,7 @@ The doctor prints `OK`, `WARN` and `FAIL` lines and exits with code 1 when a che
 
 - Node.js version and installed dependencies.
 - `config.json`: valid JSON, required fields, prompts, empty allow lists, `opIds` inside `allowedIds`, `opChatIds`, and PC tool state.
+- Admin panel: when `adminEnabled` is `true`, checks that `adminToken` is not empty, that `adminPort` is valid (1-65535, default 8787), and that the panel answers on `http://127.0.0.1:<port>`. When off, it reports that the panel is off.
 - llama-server: `/health`, the model alias in `/v1/models`, and the model file path from `/props` (or `--model <path>`).
 - WhatsApp session: `auth/creds.json` exists, is valid JSON and is paired.
 

@@ -111,7 +111,56 @@ if (cfg) {
   else ok('PC tools are off (set enablePcTools: true to turn them on)');
 }
 
-// 3. llama-server health, model alias and model path.
+// 3. Optional admin panel: token, port and whether the panel answers on 127.0.0.1.
+if (cfg) {
+  if ('adminEnabled' in cfg && typeof cfg.adminEnabled !== 'boolean') {
+    warn('config.json: "adminEnabled" should be true or false');
+  }
+  if (cfg.adminEnabled === true) {
+    ok('Admin panel is ON');
+    const adminTokenValue = typeof cfg.adminToken === 'string' ? cfg.adminToken.trim() : '';
+    if (adminTokenValue) {
+      ok(`adminToken is set (${adminTokenValue.length} chars)`);
+      if (adminTokenValue.length < 16) warn('adminToken is short; use a longer random token');
+    } else {
+      fail('config.json: "adminToken" is empty while adminEnabled is true; the admin panel will not start');
+    }
+
+    let adminPort = 8787;
+    let adminPortValid = true;
+    if (cfg.adminPort === undefined || cfg.adminPort === null || cfg.adminPort === '') {
+      ok('adminPort is not set; using default 8787');
+    } else {
+      const p = Number(cfg.adminPort);
+      if (Number.isInteger(p) && p >= 1 && p <= 65535) {
+        adminPort = p;
+        ok(`adminPort: ${adminPort}`);
+      } else {
+        adminPortValid = false;
+        fail(`config.json: "adminPort" must be an integer between 1 and 65535 (got ${JSON.stringify(cfg.adminPort)})`);
+      }
+    }
+
+    if (adminPortValid) {
+      try {
+        const r = await fetch(`http://127.0.0.1:${adminPort}/`, { signal: AbortSignal.timeout(2500) });
+        const page = await r.text();
+        if (r.ok && page.includes('ai-wa-api admin')) {
+          ok(`Admin panel is listening on http://127.0.0.1:${adminPort}`);
+        } else {
+          fail(`http://127.0.0.1:${adminPort} answered with HTTP ${r.status}, but not with the admin panel page`);
+        }
+      } catch (e) {
+        fail(`Admin panel is not listening on http://127.0.0.1:${adminPort} (${e.cause?.code || e.message})`);
+        info('Start or restart the bot with adminEnabled: true and a non-empty adminToken; check bot.log for the adminReady line.');
+      }
+    }
+  } else {
+    ok('Admin panel is off (set adminEnabled: true and adminToken to turn it on)');
+  }
+}
+
+// 4. llama-server health, model alias and model path.
 let props = null;
 let serverReady = false;
 try {
@@ -164,7 +213,7 @@ if (serverReady) {
   } catch {}
 }
 
-// 4. Model file.
+// 5. Model file.
 let modelPath = '';
 if (modelArg) modelPath = path.resolve(process.cwd(), modelArg);
 else if (cfg && nonEmpty(cfg.modelPath)) modelPath = path.resolve(ROOT, cfg.modelPath);
@@ -184,7 +233,7 @@ if (!modelPath) {
   }
 }
 
-// 5. WhatsApp auth session.
+// 6. WhatsApp auth session.
 const authDir = path.join(ROOT, 'auth');
 const credsFile = path.join(authDir, 'creds.json');
 if (!fs.existsSync(authDir)) {

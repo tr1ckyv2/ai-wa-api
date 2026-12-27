@@ -186,6 +186,7 @@ Tanılama `OK`, `WARN` ve `FAIL` satırları yazar; bir kontrol başarısızsa �
 
 - Node.js sürümü ve kurulu bağımlılıklar.
 - `config.json`: geçerli JSON, zorunlu alanlar, promptlar, boş izin listeleri, `opIds` listesinin `allowedIds` içinde olması, `opChatIds` ve bilgisayar araçları durumu.
+- Yönetim arayüzü: `adminEnabled` `true` iken `adminToken` boş değil mi, `adminPort` geçerli mi (1-65535, varsayılan 8787) ve panel `http://127.0.0.1:<port>` adresinde yanıt veriyor mu bakar. Kapalıyken panelin kapalı olduğunu yazar.
 - llama-server: `/health`, `/v1/models` içindeki model takma adı ve `/props` (veya `--model <yol>`) ile model dosyası yolu.
 - WhatsApp oturumu: `auth/creds.json` var mı, geçerli JSON mu ve eşleştirilmiş mi.
 
