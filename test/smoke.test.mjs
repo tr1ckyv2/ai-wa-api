@@ -296,7 +296,9 @@ test('smoke tests with a fake LLM', async (t) => {
 
         const page = await fetch(`http://127.0.0.1:${port}/`);
         assert.equal(page.status, 200);
-        assert.ok((await page.text()).includes('ai-wa-api admin'));
+        const pageText = await page.text();
+        assert.ok(pageText.includes('ai-wa-api admin'));
+        assert.ok(pageText.includes('Clear memory'));
 
         const noAuth = await fetch(`http://127.0.0.1:${port}/api/status`);
         assert.equal(noAuth.status, 401);
@@ -306,6 +308,13 @@ test('smoke tests with a fake LLM', async (t) => {
         assert.equal(badAuth.status, 401);
 
         m.memory.set('222@s.whatsapp.net', [{ role: 'user', content: 'hi' }]);
+        m.archive.set('222@s.whatsapp.net', [
+          { role: 'user', content: 'hi' },
+          { role: 'assistant', content: 'hello' },
+        ]);
+        fs.writeFileSync(path.join(tmpDir, 'hafiza-ozet-222.txt'), 'old summary');
+        fs.writeFileSync(path.join(tmpDir, 'hafiza-bekleyen-222.json'), '[]');
+        fs.writeFileSync(path.join(tmpDir, 'slots', 'slot-222.bin'), 'slot');
         const auth = { Authorization: 'Bearer test-admin-token' };
         const goodAuth = await fetch(`http://127.0.0.1:${port}/api/status`, { headers: auth });
         assert.equal(goodAuth.status, 200);
@@ -316,7 +325,27 @@ test('smoke tests with a fake LLM', async (t) => {
 
         const chats = await (await fetch(`http://127.0.0.1:${port}/api/chats`, { headers: auth })).json();
         assert.equal(chats.chats[0].jid, '222@s.whatsapp.net');
-        assert.equal(chats.chats[0].lastMessage, 'hi');
+        assert.equal(chats.chats[0].archived, 2);
+        assert.equal(chats.chats[0].lastMessage, 'hello');
+
+        const delChat = await fetch(`http://127.0.0.1:${port}/api/chats/${encodeURIComponent('222@s.whatsapp.net')}`, {
+          method: 'DELETE',
+          headers: auth,
+        });
+        assert.equal(delChat.status, 200);
+        assert.equal((await delChat.json()).ok, true);
+        assert.equal(m.memory.has('222@s.whatsapp.net'), false);
+        assert.equal(m.archive.has('222@s.whatsapp.net'), false);
+        for (const file of ['hafiza-ozet-222.txt', 'hafiza-bekleyen-222.json', 'slots/slot-222.bin']) {
+          assert.equal(fs.existsSync(path.join(tmpDir, file)), false, file);
+        }
+        assert.ok(
+          fs
+            .readFileSync(path.join(tmpDir, 'bot.log'), 'utf8')
+            .includes('Sohbet hafizasi yonetim arayuzunden silindi: 222@s.whatsapp.net')
+        );
+        const chatsAfter = await (await fetch(`http://127.0.0.1:${port}/api/chats`, { headers: auth })).json();
+        assert.equal(chatsAfter.chats.some((c) => c.jid === '222@s.whatsapp.net'), false);
       } finally {
         await admin.stop();
       }
@@ -331,6 +360,7 @@ test('smoke tests with a fake LLM', async (t) => {
       fs.writeFileSync(adminConfig, JSON.stringify({ ...baseConfig, adminToken: 'module-token' }, null, 2));
       fs.writeFileSync(adminLog, 'line1\nline2\nline3\n');
       const logs = [];
+      const cleared = [];
       const admin = startAdminServer({
         port: 0,
         token: 'module-token',
@@ -338,6 +368,9 @@ test('smoke tests with a fake LLM', async (t) => {
         logFile: adminLog,
         getStatus: () => ({ model: 'fake-model' }),
         getChats: () => [{ jid: '222@s.whatsapp.net', recent: 2, archived: 4, lastRole: 'assistant', lastMessage: 'hi' }],
+        clearChat: async (jid) => {
+          cleared.push(jid);
+        },
         onLog: (key) => logs.push(key),
       });
       try {
@@ -347,6 +380,19 @@ test('smoke tests with a fake LLM', async (t) => {
 
         const chats = await (await fetch(`${base}/api/chats`, { headers: auth })).json();
         assert.equal(chats.chats[0].jid, '222@s.whatsapp.net');
+        const delNoAuth = await fetch(`${base}/api/chats/${encodeURIComponent('222@s.whatsapp.net')}`, {
+          method: 'DELETE',
+        });
+        assert.equal(delNoAuth.status, 401);
+        const delBadId = await fetch(`${base}/api/chats/bad%2Fid`, { method: 'DELETE', headers: auth });
+        assert.equal(delBadId.status, 400);
+        const del = await fetch(`${base}/api/chats/${encodeURIComponent('222@s.whatsapp.net')}`, {
+          method: 'DELETE',
+          headers: auth,
+        });
+        assert.equal(del.status, 200);
+        assert.deepEqual(await del.json(), { ok: true, jid: '222@s.whatsapp.net' });
+        assert.deepEqual(cleared, ['222@s.whatsapp.net']);
         const logData = await (await fetch(`${base}/api/logs?lines=2`, { headers: auth })).json();
         assert.deepEqual(logData.lines, ['line2', 'line3']);
         const cfgData = await (await fetch(`${base}/api/config`, { headers: auth })).json();

@@ -123,6 +123,7 @@ export const DEFAULT_TEXTS = {
     adminNoToken: 'Yonetim arayuzu baslatilmadi: adminToken bos (config.json icinde doldur).',
     adminError: 'Yonetim arayuzu baslatilamadi: {error}',
     adminConfigSaved: 'Ayarlar yonetim arayuzunden kaydedildi. Degisiklikler yeniden baslatinca gecerli olur.',
+    adminChatCleared: 'Sohbet hafizasi yonetim arayuzunden silindi: {jid}',
   },
   replies: {
     empty: 'Buyur? 😊',
@@ -588,6 +589,9 @@ let activeSlotKey = null;
 // WhatsApp baglanti durumu; yonetim arayuzu durum sekmesinde gosterilir.
 let waConnected = false;
 let waAccount = '';
+let waLid = '';
+// Sohbet JID'ine gore slot anahtari; yonetim arayuzunden hafiza silerken kullanilir.
+const adminJidSlots = new Map();
 export let slotChain = Promise.resolve();
 
 // Slot islemlerini sirayla calistirir.
@@ -616,19 +620,24 @@ export function parseCommand(raw) {
 }
 
 // Bu sohbetin hafizasini, arsivini, ozetini ve kayitli slot onbellegini siler.
-async function clearChatMemory(jid, ids, isSelfChat) {
+async function clearChatBySlotKey(jid, slotKey) {
   // Devam eden LLM turu bitmeden slot dosyalarini silme.
   return runLlmTurn(async () => {
     memory.delete(jid);
     archive.delete(jid);
     saveMemory();
     saveArchive();
-    const slotKey = contactSlotKey(ids, isSelfChat);
-    await runSlotOp(async () => {
-      removeFiles([summaryPath(slotKey), pendingPath(slotKey), path.join(SLOT_DIR, slotFileName(slotKey))]);
-      if (activeSlotKey === slotKey) activeSlotKey = null;
-    });
+    if (slotKey) {
+      await runSlotOp(async () => {
+        removeFiles([summaryPath(slotKey), pendingPath(slotKey), path.join(SLOT_DIR, slotFileName(slotKey))]);
+        if (activeSlotKey === slotKey) activeSlotKey = null;
+      });
+    }
   });
+}
+
+async function clearChatMemory(jid, ids, isSelfChat) {
+  return clearChatBySlotKey(jid, contactSlotKey(ids, isSelfChat));
 }
 
 // Sohbet komutlarini calistirir; LLM cagrilmaz ve komutlar hafizaya eklenmez.
@@ -1366,6 +1375,7 @@ export async function handleMessage(sock, msg) {
     }
   }
 
+  adminJidSlots.set(jid, contactSlotKey(ids, isSelfChat));
   const content = trimmed.slice(1).trim();
   const who = isOwnerMessage ? OWNER_LABEL : msg.pushName || jidId(jid);
   log(
@@ -1439,6 +1449,23 @@ function adminChats() {
   });
 }
 
+function adminSlotKeyFor(jid) {
+  if (adminJidSlots.has(jid)) return adminJidSlots.get(jid);
+  const id = jidId(jid);
+  if ([waAccount, waLid].filter(Boolean).some((x) => jidId(x) === id)) return 'self';
+  const opChatIdList = Array.isArray(CONFIG.opChatIds) ? CONFIG.opChatIds : Array.isArray(CONFIG.semaChatIds) ? CONFIG.semaChatIds : [];
+  if (opChatIdList.includes(id)) return contactSlotKey(opChatIdList, false);
+  return contactSlotKey([id], false);
+}
+
+// Yonetim arayuzunden sohbet hafizasi silme: hafiza, arsiv, ozet ve slot onbellegi.
+export async function clearChatFromAdmin(jid) {
+  const slotKey = adminSlotKeyFor(jid);
+  await clearChatBySlotKey(jid, slotKey);
+  adminJidSlots.delete(jid);
+  log(T('logs.adminChatCleared', { jid }));
+}
+
 // Yonetim arayuzunu baslatir; kapaliysa ya da token bossa sunucu acilmaz.
 export function startAdmin() {
   if (!ADMIN_ENABLED) return null;
@@ -1453,6 +1480,7 @@ export function startAdmin() {
     logFile: path.join(ROOT, LOG_FILE),
     getStatus: adminStatus,
     getChats: adminChats,
+    clearChat: clearChatFromAdmin,
     onLog: (key, vars) => log(T(key, vars)),
   });
 }
@@ -1483,6 +1511,7 @@ async function start() {
     if (connection === 'open') {
       waConnected = true;
       waAccount = sock.user?.id || '';
+      waLid = sock.user?.lid || '';
       log(T('logs.connected', { account: sock.user?.id || '?' }));
       try {
         fs.unlinkSync(QR_FILE);

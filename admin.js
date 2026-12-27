@@ -93,6 +93,10 @@ const PAGE = `<!doctype html>
   button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
   button.primary:hover { background: #1a5fd0; }
   button.active { background: #17212b; border-color: #17212b; color: #fff; }
+  button.small { padding: 4px 10px; font-size: 13px; }
+  button.danger { border-color: #e3a8a8; color: #b42318; }
+  button.danger:hover { background: #fff1f0; }
+  button.danger.confirm { background: #b42318; border-color: #b42318; color: #fff; }
   input[type=password] { font: inherit; padding: 9px 10px; border-radius: 8px; border: 1px solid #b8c4d2; min-width: 260px; }
   form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
   code { background: #eef3f8; padding: 1px 5px; border-radius: 4px; font-size: 0.92em; }
@@ -142,9 +146,9 @@ const PAGE = `<!doctype html>
 
     <div id="view-chats" class="hidden">
       <h2>Chats</h2>
-      <p class="muted">Read-only list from <code>memory.json</code> and <code>arsiv.json</code>.</p>
+      <p class="muted">List from <code>memory.json</code> and <code>arsiv.json</code>. <strong>Clear memory</strong> deletes the chat's recent memory, archive, summary and cached slot after you confirm with a second click.</p>
       <table>
-        <thead><tr><th>Chat</th><th>Recent</th><th>Archive</th><th>Last message</th></tr></thead>
+        <thead><tr><th>Chat</th><th>Recent</th><th>Archive</th><th>Last message</th><th>Actions</th></tr></thead>
         <tbody id="chats-body"></tbody>
       </table>
       <p class="muted" id="chats-note"></p>
@@ -178,6 +182,7 @@ const PAGE = `<!doctype html>
   var token = sessionStorage.getItem('adminToken') || '';
   var currentTab = 'status';
   var timer = null;
+  var clearArmedJid = null;
 
   function esc(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
@@ -187,6 +192,7 @@ const PAGE = `<!doctype html>
 
   function showLogin(message) {
     token = '';
+    clearArmedJid = null;
     sessionStorage.removeItem('adminToken');
     $('panel').classList.add('hidden');
     $('logout').classList.add('hidden');
@@ -253,7 +259,7 @@ const PAGE = `<!doctype html>
     }
     $('chats-body').innerHTML = chats.map(function (c) {
       var last = c.lastMessage ? ((c.lastRole === 'assistant' ? 'Assistant: ' : 'User: ') + c.lastMessage) : '-';
-      return '<tr><td>' + esc(c.jid) + '</td><td>' + esc(c.recent) + '</td><td>' + esc(c.archived) + '</td><td>' + esc(last) + '</td></tr>';
+      return '<tr><td>' + esc(c.jid) + '</td><td>' + esc(c.recent) + '</td><td>' + esc(c.archived) + '</td><td>' + esc(last) + '</td><td><button type="button" class="small danger" data-clear="' + esc(c.jid) + '">Clear memory</button></td></tr>';
     }).join('');
     $('chats-note').textContent = chats.length + ' chat(s).';
   }
@@ -289,12 +295,14 @@ const PAGE = `<!doctype html>
     if ($('panel').classList.contains('hidden')) return;
     try {
       if (currentTab === 'status') await refreshStatus();
-      else if (currentTab === 'chats') await refreshChats();
-      else if (currentTab === 'logs') await refreshLogs();
+      else if (currentTab === 'chats') {
+        if (!clearArmedJid) await refreshChats();
+      } else if (currentTab === 'logs') await refreshLogs();
     } catch (e) { /* api() handles auth errors */ }
   }
 
   function selectTab(name) {
+    clearArmedJid = null;
     currentTab = name;
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (btn) {
       btn.classList.toggle('active', btn.getAttribute('data-tab') === name);
@@ -332,6 +340,30 @@ const PAGE = `<!doctype html>
     var btn = ev.target && ev.target.closest ? ev.target.closest('button[data-tab]') : null;
     if (btn) selectTab(btn.getAttribute('data-tab'));
   });
+  $('chats-body').addEventListener('click', async function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('button[data-clear]') : null;
+    if (!btn) return;
+    var jid = btn.getAttribute('data-clear');
+    var note = $('chats-note');
+    if (btn.getAttribute('data-armed') !== '1') {
+      clearArmedJid = jid;
+      btn.setAttribute('data-armed', '1');
+      btn.textContent = 'Confirm delete';
+      btn.classList.add('confirm');
+      note.textContent = 'Click "Confirm delete" again to delete the memory and archive of ' + jid + '.';
+      return;
+    }
+    clearArmedJid = null;
+    btn.disabled = true;
+    try {
+      await api('/api/chats/' + encodeURIComponent(jid), { method: 'DELETE' });
+      await refreshChats();
+      $('chats-note').textContent = 'Memory and archive deleted for ' + jid + '.';
+    } catch (e) {
+      note.textContent = 'Could not clear: ' + e.message;
+      btn.disabled = false;
+    }
+  });
   $('logs-refresh').addEventListener('click', function () { refreshLogs().catch(function () {}); });
   $('settings-reload').addEventListener('click', function () {
     loadSettings().catch(function (e) {
@@ -361,6 +393,7 @@ export function startAdminServer({
   logFile,
   getStatus = () => ({}),
   getChats = () => [],
+  clearChat,
   onLog = () => {},
 } = {}) {
   const tokenValue = String(token || '').trim();
@@ -404,6 +437,23 @@ export function startAdminServer({
       }
       if (url.pathname === '/api/chats' && req.method === 'GET') {
         sendJson(res, 200, { ok: true, chats: getChats() || [] });
+        return;
+      }
+      if (url.pathname.startsWith('/api/chats/') && req.method === 'DELETE') {
+        if (typeof clearChat !== 'function') {
+          sendJson(res, 501, { ok: false, error: 'Clearing chat memory is not available.' });
+          return;
+        }
+        let jid = '';
+        try {
+          jid = decodeURIComponent(url.pathname.slice('/api/chats/'.length));
+        } catch {}
+        if (!jid || jid.length > 120 || !/^[A-Za-z0-9@._:-]+$/.test(jid)) {
+          sendJson(res, 400, { ok: false, error: 'Invalid chat ID.' });
+          return;
+        }
+        await clearChat(jid);
+        sendJson(res, 200, { ok: true, jid });
         return;
       }
       if (url.pathname === '/api/logs' && req.method === 'GET') {
