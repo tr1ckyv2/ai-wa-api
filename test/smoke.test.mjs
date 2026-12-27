@@ -1,13 +1,28 @@
 // Basic smoke tests with a fake local LLM server. No model, GPU or WhatsApp account is needed.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const execFileAsync = promisify(execFile);
+
+async function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
 
 async function waitFor(check, timeoutMs = 2000, stepMs = 20) {
   const start = Date.now();
@@ -75,7 +90,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
 const tmpDir = fs.mkdtempSync(path.join(repoRoot, 'test', '.tmp-'));
 fs.mkdirSync(path.join(tmpDir, 'slots'), { recursive: true });
-for (const file of ['index.js', 'web.js', 'admin.js', 'package.json']) {
+for (const file of ['index.js', 'web.js', 'admin.js', 'doctor.js', 'package.json']) {
   fs.copyFileSync(path.join(repoRoot, file), path.join(tmpDir, file));
 }
 
@@ -373,6 +388,68 @@ test('smoke tests with a fake LLM', async (t) => {
         assert.equal(wrongHost, 403);
       } finally {
         await admin.stop();
+      }
+    });
+
+    await t.test('doctor admin panel checks', async () => {
+      // doctor checks for node_modules/baileys; a dummy folder is enough (no imports).
+      fs.mkdirSync(path.join(tmpDir, 'node_modules', 'baileys'), { recursive: true });
+      try {
+        const closedPort = await getFreePort();
+        const writeDoctorConfig = (name, extra) => {
+          fs.writeFileSync(path.join(tmpDir, name), JSON.stringify({ ...baseConfig, ...extra }));
+          return name;
+        };
+        const runDoctor = async (configName) => {
+          try {
+            const { stdout, stderr } = await execFileAsync(process.execPath, ['doctor.js', '--config', configName], {
+              cwd: tmpDir,
+              timeout: 15000,
+            });
+            return { code: 0, output: stdout + stderr };
+          } catch (e) {
+            return { code: typeof e.code === 'number' ? e.code : 1, output: `${e.stdout || ''}${e.stderr || ''}` };
+          }
+        };
+
+        const off = await runDoctor(writeDoctorConfig('doctor-off.json', {}));
+        assert.equal(off.code, 0, off.output);
+        assert.ok(off.output.includes('[OK]   Admin panel is off'), off.output);
+        assert.ok(!off.output.includes('Admin panel is ON'), off.output);
+
+        const noToken = await runDoctor(
+          writeDoctorConfig('doctor-no-token.json', { adminEnabled: true, adminPort: closedPort, adminToken: '' })
+        );
+        assert.equal(noToken.code, 1, noToken.output);
+        assert.ok(noToken.output.includes('[OK]   Admin panel is ON'), noToken.output);
+        assert.ok(
+          noToken.output.includes('[FAIL] config.json: "adminToken" is empty while adminEnabled is true'),
+          noToken.output
+        );
+
+        const badPort = await runDoctor(
+          writeDoctorConfig('doctor-bad-port.json', { adminEnabled: true, adminPort: 99999, adminToken: 'a'.repeat(32) })
+        );
+        assert.equal(badPort.code, 1, badPort.output);
+        assert.ok(
+          badPort.output.includes('[FAIL] config.json: "adminPort" must be an integer between 1 and 65535 (got 99999)'),
+          badPort.output
+        );
+        assert.ok(!badPort.output.includes('Admin panel is not listening'), badPort.output);
+
+        const notListening = await runDoctor(
+          writeDoctorConfig('doctor-not-listening.json', { adminEnabled: true, adminPort: closedPort, adminToken: 'b'.repeat(32) })
+        );
+        assert.equal(notListening.code, 1, notListening.output);
+        assert.ok(notListening.output.includes(`[OK]   adminPort: ${closedPort}`), notListening.output);
+        assert.ok(
+          notListening.output.includes(`[FAIL] Admin panel is not listening on http://127.0.0.1:${closedPort}`),
+          notListening.output
+        );
+        assert.ok(notListening.output.includes('Start or restart the bot'), notListening.output);
+        assert.ok(!notListening.output.includes('adminToken" is empty'), notListening.output);
+      } finally {
+        fs.rmSync(path.join(tmpDir, 'node_modules'), { recursive: true, force: true });
       }
     });
   } finally {
