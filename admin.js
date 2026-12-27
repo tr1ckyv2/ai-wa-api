@@ -8,6 +8,74 @@ import path from 'node:path';
 const HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 512 * 1024;
 
+const ADMIN_MESSAGES = {
+  en: {
+    forbiddenHost: 'Forbidden host.',
+    notFound: 'Not found.',
+    unauthorized: 'Unauthorized.',
+    bodyTooLarge: 'Request body is too large.',
+    invalidChatId: 'Invalid chat ID.',
+    clearNotAvailable: 'Clearing chat memory is not available.',
+    restartNotAvailable: 'Restarting is not available.',
+    bodyNotJson: 'Body is not valid JSON.',
+    serverError: 'Server error.',
+    serverErrorDetail: 'Server error: {error}',
+    configNotObject: 'Config must be a JSON object.',
+    keyMustBeString: '"{key}" must be a string.',
+    keyRequiredString: '"{key}" is required and must be a non-empty string.',
+    ownerMustBeObject: '"owner" must be an object.',
+    keyMustBeArray: '"{key}" must be an array.',
+    keyMustBeBoolean: '"{key}" must be true or false.',
+    adminPortInvalid: '"adminPort" must be an integer between 0 and 65535.',
+    adminTokenRequired: '"adminToken" is required when "adminEnabled" is true.',
+  },
+  tr: {
+    forbiddenHost: 'Bu Host başlığına izin verilmiyor.',
+    notFound: 'Bulunamadı.',
+    unauthorized: 'Yetkisiz.',
+    bodyTooLarge: 'İstek gövdesi çok büyük.',
+    invalidChatId: 'Geçersiz sohbet kimliği.',
+    clearNotAvailable: 'Sohbet hafızasını silme kullanılamıyor.',
+    restartNotAvailable: 'Yeniden başlatma kullanılamıyor.',
+    bodyNotJson: 'Gövde geçerli JSON değil.',
+    serverError: 'Sunucu hatası.',
+    serverErrorDetail: 'Sunucu hatası: {error}',
+    configNotObject: 'Ayar bir JSON nesnesi olmalı.',
+    keyMustBeString: '"{key}" bir metin olmalı.',
+    keyRequiredString: '"{key}" gerekli ve boş olmayan bir metin olmalı.',
+    ownerMustBeObject: '"owner" bir nesne olmalı.',
+    keyMustBeArray: '"{key}" bir dizi olmalı.',
+    keyMustBeBoolean: '"{key}" true veya false olmalı.',
+    adminPortInvalid: '"adminPort" 0 ile 65535 arasında bir tam sayı olmalı.',
+    adminTokenRequired: '"adminEnabled" true ise "adminToken" gerekli.',
+  },
+};
+
+function adminText(lang, key, vars = {}) {
+  const table = ADMIN_MESSAGES[lang] || ADMIN_MESSAGES.en;
+  let text = table[key] || ADMIN_MESSAGES.en[key] || key;
+  for (const [name, value] of Object.entries(vars)) {
+    text = text.split(`{${name}}`).join(String(value ?? ''));
+  }
+  return text;
+}
+
+function requestLang(req) {
+  const explicit = String(req.headers['x-admin-lang'] || '').trim().toLowerCase();
+  if (explicit) return explicit.startsWith('tr') ? 'tr' : 'en';
+  const header = String(req.headers['accept-language'] || '').toLowerCase();
+  const first = header.split(',')[0].trim();
+  if (first.startsWith('tr')) return 'tr';
+  if (first) return 'en';
+  return header.split(',').some((part) => part.trim().startsWith('tr')) ? 'tr' : 'en';
+}
+
+function sendApiError(res, status, lang, key, vars = {}, extraHeaders = {}) {
+  const data = { ok: false, error: adminText(lang, key, vars), code: key };
+  if (vars && Object.keys(vars).length) data.vars = vars;
+  sendJson(res, status, data, extraHeaders);
+}
+
 function sendJson(res, status, data, extraHeaders = {}) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -36,6 +104,7 @@ function readBody(req) {
       if (size > MAX_BODY_BYTES) {
         const err = new Error('Request body is too large.');
         err.status = 413;
+        err.code = 'bodyTooLarge';
         reject(err);
         req.destroy();
         return;
@@ -48,29 +117,29 @@ function readBody(req) {
 }
 
 function validateConfig(cfg) {
-  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return 'Config must be a JSON object.';
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return { key: 'configNotObject' };
   for (const key of ['model', 'serverUrl', 'adminToken']) {
-    if (key in cfg && typeof cfg[key] !== 'string') return `"${key}" must be a string.`;
+    if (key in cfg && typeof cfg[key] !== 'string') return { key: 'keyMustBeString', vars: { key } };
   }
   for (const key of ['model', 'serverUrl']) {
-    if (typeof cfg[key] !== 'string' || !cfg[key].trim()) return `"${key}" is required and must be a non-empty string.`;
+    if (typeof cfg[key] !== 'string' || !cfg[key].trim()) return { key: 'keyRequiredString', vars: { key } };
   }
   if ('owner' in cfg && (!cfg.owner || typeof cfg.owner !== 'object' || Array.isArray(cfg.owner))) {
-    return '"owner" must be an object.';
+    return { key: 'ownerMustBeObject' };
   }
   for (const key of ['allowedIds', 'opIds', 'opChatIds']) {
-    if (key in cfg && !Array.isArray(cfg[key])) return `"${key}" must be an array.`;
+    if (key in cfg && !Array.isArray(cfg[key])) return { key: 'keyMustBeArray', vars: { key } };
   }
   for (const key of ['adminEnabled', 'enablePcTools', 'replyInGroups', 'replyToSelfChat']) {
-    if (key in cfg && typeof cfg[key] !== 'boolean') return `"${key}" must be true or false.`;
+    if (key in cfg && typeof cfg[key] !== 'boolean') return { key: 'keyMustBeBoolean', vars: { key } };
   }
   if ('adminPort' in cfg && !(Number.isInteger(cfg.adminPort) && cfg.adminPort >= 0 && cfg.adminPort <= 65535)) {
-    return '"adminPort" must be an integer between 0 and 65535.';
+    return { key: 'adminPortInvalid' };
   }
   if (cfg.adminEnabled === true && !String(cfg.adminToken || '').trim()) {
-    return '"adminToken" is required when "adminEnabled" is true.';
+    return { key: 'adminTokenRequired' };
   }
-  return '';
+  return null;
 }
 
 const PAGE = `<!doctype html>
@@ -271,7 +340,25 @@ const PAGE = `<!doctype html>
       confirmDelete: 'Confirm delete',
       clearConfirmNote: 'Click "Confirm delete" again to delete the memory and archive of {jid}.',
       cleared: 'Memory and archive deleted for {jid}.',
-      couldNotClear: 'Could not clear: {error}'
+      couldNotClear: 'Could not clear: {error}',
+      forbiddenHost: 'Forbidden host.',
+      notFound: 'Not found.',
+      unauthorized: 'Unauthorized.',
+      bodyTooLarge: 'Request body is too large.',
+      invalidChatId: 'Invalid chat ID.',
+      clearNotAvailable: 'Clearing chat memory is not available.',
+      restartNotAvailable: 'Restarting is not available.',
+      bodyNotJson: 'Body is not valid JSON.',
+      serverError: 'Server error.',
+      serverErrorDetail: 'Server error: {error}',
+      configNotObject: 'Config must be a JSON object.',
+      keyMustBeString: '"{key}" must be a string.',
+      keyRequiredString: '"{key}" is required and must be a non-empty string.',
+      ownerMustBeObject: '"owner" must be an object.',
+      keyMustBeArray: '"{key}" must be an array.',
+      keyMustBeBoolean: '"{key}" must be true or false.',
+      adminPortInvalid: '"adminPort" must be an integer between 0 and 65535.',
+      adminTokenRequired: '"adminToken" is required when "adminEnabled" is true.'
     },
     tr: {
       language: 'Dil',
@@ -337,7 +424,25 @@ const PAGE = `<!doctype html>
       confirmDelete: 'Silmeyi onayla',
       clearConfirmNote: '{jid} sohbetinin hafızasını ve arşivini silmek için "Silmeyi onayla" düğmesine tekrar bas.',
       cleared: '{jid} için hafıza ve arşiv silindi.',
-      couldNotClear: 'Silinemedi: {error}'
+      couldNotClear: 'Silinemedi: {error}',
+      forbiddenHost: 'Bu Host başlığına izin verilmiyor.',
+      notFound: 'Bulunamadı.',
+      unauthorized: 'Yetkisiz.',
+      bodyTooLarge: 'İstek gövdesi çok büyük.',
+      invalidChatId: 'Geçersiz sohbet kimliği.',
+      clearNotAvailable: 'Sohbet hafızasını silme kullanılamıyor.',
+      restartNotAvailable: 'Yeniden başlatma kullanılamıyor.',
+      bodyNotJson: 'Gövde geçerli JSON değil.',
+      serverError: 'Sunucu hatası.',
+      serverErrorDetail: 'Sunucu hatası: {error}',
+      configNotObject: 'Ayar bir JSON nesnesi olmalı.',
+      keyMustBeString: '"{key}" bir metin olmalı.',
+      keyRequiredString: '"{key}" gerekli ve boş olmayan bir metin olmalı.',
+      ownerMustBeObject: '"owner" bir nesne olmalı.',
+      keyMustBeArray: '"{key}" bir dizi olmalı.',
+      keyMustBeBoolean: '"{key}" true veya false olmalı.',
+      adminPortInvalid: '"adminPort" 0 ile 65535 arasında bir tam sayı olmalı.',
+      adminTokenRequired: '"adminEnabled" true ise "adminToken" gerekli.'
     }
   };
 
@@ -351,27 +456,45 @@ const PAGE = `<!doctype html>
     return text;
   }
 
-  function renderNote(id, state) {
-    var el = $(id);
-    if (!state) { el.textContent = ''; return; }
-    el.textContent = state.key ? t(state.key, state.vars) : (state.raw || '');
+  function errorInfo(e) {
+    return { code: e && e.code, vars: e && e.vars, raw: e && e.message };
   }
 
-  function setRestartStatus(key, vars) {
-    restartStatusState = key ? { key: key, vars: vars || {} } : null;
+  function formatError(info) {
+    if (!info) return '';
+    if (info.code && (STRINGS[lang][info.code] || STRINGS.en[info.code])) return t(info.code, info.vars);
+    return info.raw || '';
+  }
+
+  function stateText(state) {
+    if (!state) return '';
+    if (state.key) {
+      var vars = {};
+      Object.keys(state.vars || {}).forEach(function (name) { vars[name] = state.vars[name]; });
+      if (state.error) vars.error = formatError(state.error);
+      return t(state.key, vars);
+    }
+    if (state.error) return formatError(state.error);
+    return state.raw || '';
+  }
+
+  function renderNote(id, state) {
+    $(id).textContent = stateText(state);
+  }
+
+  function setRestartStatus(key, vars, error) {
+    restartStatusState = key ? { key: key, vars: vars || {}, error: error || null } : null;
     renderNote('restart-status', restartStatusState);
   }
 
-  function setChatsNote(key, vars) {
-    chatsNoteState = key ? { key: key, vars: vars || {} } : null;
+  function setChatsNote(key, vars, error) {
+    chatsNoteState = key ? { key: key, vars: vars || {}, error: error || null } : null;
     renderNote('chats-note', chatsNoteState);
   }
 
   function renderSettingsMessage() {
     var msg = $('settings-message');
-    msg.textContent = settingsMsgState
-      ? (settingsMsgState.key ? t(settingsMsgState.key, settingsMsgState.vars) : (settingsMsgState.raw || ''))
-      : '';
+    msg.textContent = stateText(settingsMsgState);
     msg.className = settingsMsgState && settingsMsgState.kind ? settingsMsgState.kind : 'muted';
   }
 
@@ -453,7 +576,10 @@ const PAGE = `<!doctype html>
 
   async function api(path, options) {
     var opts = options || {};
-    var headers = Object.assign({}, opts.headers || {}, { Authorization: 'Bearer ' + token });
+    var headers = Object.assign({}, opts.headers || {}, {
+      Authorization: 'Bearer ' + token,
+      'X-Admin-Lang': lang
+    });
     if (opts.body) headers['Content-Type'] = 'application/json';
     var res = await fetch(path, Object.assign({}, opts, { headers: headers }));
     var data = {};
@@ -462,7 +588,11 @@ const PAGE = `<!doctype html>
       showLogin({ key: 'invalidToken' });
       throw new Error('unauthorized');
     }
-    if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status));
+    if (!res.ok || data.ok === false) {
+      var err = new Error(data.error || ('HTTP ' + res.status));
+      if (data.code) { err.code = data.code; err.vars = data.vars; }
+      throw err;
+    }
     return data;
   }
 
@@ -525,7 +655,7 @@ const PAGE = `<!doctype html>
       await api('/api/config', { method: 'PUT', body: JSON.stringify(parsed) });
       setSettingsMessage({ key: 'saved', kind: 'ok' });
     } catch (e) {
-      setSettingsMessage({ key: 'couldNotSave', vars: { error: e.message }, kind: 'error' });
+      setSettingsMessage({ key: 'couldNotSave', error: errorInfo(e), kind: 'error' });
     }
   }
 
@@ -550,7 +680,7 @@ const PAGE = `<!doctype html>
     });
     if (name === 'settings') {
       loadSettings().catch(function (e) {
-        setSettingsMessage({ raw: e.message, kind: 'error' });
+        setSettingsMessage({ error: errorInfo(e), kind: 'error' });
       });
     } else {
       refreshCurrent();
@@ -568,7 +698,7 @@ const PAGE = `<!doctype html>
       showPanel();
       selectTab('status');
     } catch (e) {
-      if (e.message !== 'unauthorized') showLogin({ raw: e.message });
+      if (e.message !== 'unauthorized') showLogin({ error: errorInfo(e) });
     }
   });
 
@@ -591,7 +721,7 @@ const PAGE = `<!doctype html>
       if (e.message === 'unauthorized') return;
       restarting = false;
       renderRestartButton();
-      setRestartStatus('couldNotRestart', { error: e.message });
+      setRestartStatus('couldNotRestart', {}, errorInfo(e));
       return;
     }
     var back = false;
@@ -637,14 +767,14 @@ const PAGE = `<!doctype html>
       await refreshChats();
       setChatsNote('cleared', { jid: jid });
     } catch (e) {
-      setChatsNote('couldNotClear', { error: e.message });
+      setChatsNote('couldNotClear', {}, errorInfo(e));
       btn.disabled = false;
     }
   });
   $('logs-refresh').addEventListener('click', function () { refreshLogs().catch(function () {}); });
   $('settings-reload').addEventListener('click', function () {
     loadSettings().catch(function (e) {
-      setSettingsMessage({ raw: e.message, kind: 'error' });
+      setSettingsMessage({ error: errorInfo(e), kind: 'error' });
     });
   });
   $('settings-save').addEventListener('click', function () { saveSettings(); });
@@ -684,11 +814,12 @@ export function startAdminServer({
   if (!configPath) throw new Error('configPath is required');
 
   const server = http.createServer(async (req, res) => {
+    const lang = requestLang(req);
     try {
       // Accept only local host names; this blocks DNS rebinding from web pages.
       const host = String(req.headers.host || '');
       if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host)) {
-        sendJson(res, 403, { ok: false, error: 'Forbidden host.' });
+        sendApiError(res, 403, lang, 'forbiddenHost');
         return;
       }
       const url = new URL(req.url || '/', `http://${HOST}`);
@@ -706,11 +837,11 @@ export function startAdminServer({
         return;
       }
       if (!url.pathname.startsWith('/api/')) {
-        sendJson(res, 404, { ok: false, error: 'Not found.' });
+        sendApiError(res, 404, lang, 'notFound');
         return;
       }
       if (!tokenMatches(req.headers.authorization, tokenValue)) {
-        sendJson(res, 401, { ok: false, error: 'Unauthorized.' }, { 'WWW-Authenticate': 'Bearer' });
+        sendApiError(res, 401, lang, 'unauthorized', {}, { 'WWW-Authenticate': 'Bearer' });
         return;
       }
 
@@ -724,7 +855,7 @@ export function startAdminServer({
       }
       if (url.pathname.startsWith('/api/chats/') && req.method === 'DELETE') {
         if (typeof clearChat !== 'function') {
-          sendJson(res, 501, { ok: false, error: 'Clearing chat memory is not available.' });
+          sendApiError(res, 501, lang, 'clearNotAvailable');
           return;
         }
         let jid = '';
@@ -732,7 +863,7 @@ export function startAdminServer({
           jid = decodeURIComponent(url.pathname.slice('/api/chats/'.length));
         } catch {}
         if (!jid || jid.length > 120 || !/^[A-Za-z0-9@._:-]+$/.test(jid)) {
-          sendJson(res, 400, { ok: false, error: 'Invalid chat ID.' });
+          sendApiError(res, 400, lang, 'invalidChatId');
           return;
         }
         await clearChat(jid);
@@ -761,12 +892,12 @@ export function startAdminServer({
         try {
           cfg = JSON.parse(raw);
         } catch {
-          sendJson(res, 400, { ok: false, error: 'Body is not valid JSON.' });
+          sendApiError(res, 400, lang, 'bodyNotJson');
           return;
         }
         const problem = validateConfig(cfg);
         if (problem) {
-          sendJson(res, 400, { ok: false, error: problem });
+          sendApiError(res, 400, lang, problem.key, problem.vars || {});
           return;
         }
         try {
@@ -779,7 +910,7 @@ export function startAdminServer({
       }
       if (url.pathname === '/api/restart' && req.method === 'POST') {
         if (typeof restartBot !== 'function') {
-          sendJson(res, 501, { ok: false, error: 'Restarting is not available.' });
+          sendApiError(res, 501, lang, 'restartNotAvailable');
           return;
         }
         sendJson(res, 200, { ok: true, restarting: true });
@@ -790,10 +921,20 @@ export function startAdminServer({
         });
         return;
       }
-      sendJson(res, 404, { ok: false, error: 'Not found.' });
+      sendApiError(res, 404, lang, 'notFound');
     } catch (e) {
-      if (!res.headersSent) sendJson(res, e.status || 500, { ok: false, error: e?.message || 'Server error.' });
-      else res.end();
+      if (!res.headersSent) {
+        const status = e?.status || 500;
+        if (e && typeof e.code === 'string' && ADMIN_MESSAGES.en[e.code]) {
+          sendApiError(res, status, lang, e.code, e.vars || {});
+        } else {
+          sendApiError(res, status, lang, 'serverErrorDetail', {
+            error: e?.message || adminText(lang, 'serverError'),
+          });
+        }
+      } else {
+        res.end();
+      }
     }
   });
 

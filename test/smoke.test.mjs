@@ -303,6 +303,7 @@ test('smoke tests with a fake LLM', async (t) => {
         assert.ok(pageText.includes('id="lang"'));
         assert.ok(pageText.includes('<option value="en">English</option>'));
         assert.ok(pageText.includes('<option value="tr">Türkçe</option>'));
+        assert.ok(pageText.includes("'X-Admin-Lang': lang"));
 
         const noAuth = await fetch(`http://127.0.0.1:${port}/api/status`);
         assert.equal(noAuth.status, 401);
@@ -394,6 +395,17 @@ test('smoke tests with a fake LLM', async (t) => {
         assert.equal(delNoAuth.status, 401);
         const delBadId = await fetch(`${base}/api/chats/bad%2Fid`, { method: 'DELETE', headers: auth });
         assert.equal(delBadId.status, 400);
+        const delBadIdBody = await delBadId.json();
+        assert.equal(delBadIdBody.error, 'Invalid chat ID.');
+        assert.equal(delBadIdBody.code, 'invalidChatId');
+        const delBadIdTr = await fetch(`${base}/api/chats/bad%2Fid`, {
+          method: 'DELETE',
+          headers: { ...auth, 'X-Admin-Lang': 'tr' },
+        });
+        assert.equal(delBadIdTr.status, 400);
+        const delBadIdTrBody = await delBadIdTr.json();
+        assert.equal(delBadIdTrBody.error, 'Geçersiz sohbet kimliği.');
+        assert.equal(delBadIdTrBody.code, 'invalidChatId');
         const del = await fetch(`${base}/api/chats/${encodeURIComponent('222@s.whatsapp.net')}`, {
           method: 'DELETE',
           headers: auth,
@@ -417,12 +429,59 @@ test('smoke tests with a fake LLM', async (t) => {
 
         const badJson = await fetch(`${base}/api/config`, { method: 'PUT', headers: auth, body: '{bad' });
         assert.equal(badJson.status, 400);
+        const badJsonBody = await badJson.json();
+        assert.equal(badJsonBody.error, 'Body is not valid JSON.');
+        assert.equal(badJsonBody.code, 'bodyNotJson');
+        const badJsonTr = await fetch(`${base}/api/config`, {
+          method: 'PUT',
+          headers: { ...auth, 'X-Admin-Lang': 'tr' },
+          body: '{bad',
+        });
+        assert.equal(badJsonTr.status, 400);
+        assert.deepEqual(await badJsonTr.json(), {
+          ok: false,
+          error: 'Gövde geçerli JSON değil.',
+          code: 'bodyNotJson',
+        });
         const noTokenCfg = await fetch(`${base}/api/config`, {
           method: 'PUT',
           headers: auth,
           body: JSON.stringify({ ...baseConfig, adminEnabled: true, adminToken: '' }),
         });
         assert.equal(noTokenCfg.status, 400);
+        const noTokenCfgBody = await noTokenCfg.json();
+        assert.equal(noTokenCfgBody.error, '"adminToken" is required when "adminEnabled" is true.');
+        assert.equal(noTokenCfgBody.code, 'adminTokenRequired');
+        const noTokenCfgTr = await fetch(`${base}/api/config`, {
+          method: 'PUT',
+          headers: { ...auth, 'Content-Type': 'application/json', 'Accept-Language': 'tr-TR,tr;q=0.9' },
+          body: JSON.stringify({ ...baseConfig, adminEnabled: true, adminToken: '' }),
+        });
+        assert.equal(noTokenCfgTr.status, 400);
+        assert.deepEqual(await noTokenCfgTr.json(), {
+          ok: false,
+          error: '"adminEnabled" true ise "adminToken" gerekli.',
+          code: 'adminTokenRequired',
+        });
+        const badFieldTr = await fetch(`${base}/api/config`, {
+          method: 'PUT',
+          headers: { ...auth, 'Content-Type': 'application/json', 'X-Admin-Lang': 'tr' },
+          body: JSON.stringify({ ...baseConfig, adminToken: 'module-token', adminEnabled: 'yes' }),
+        });
+        assert.equal(badFieldTr.status, 400);
+        assert.deepEqual(await badFieldTr.json(), {
+          ok: false,
+          error: '"adminEnabled" true veya false olmalı.',
+          code: 'keyMustBeBoolean',
+          vars: { key: 'adminEnabled' },
+        });
+        const badPortTr = await fetch(`${base}/api/config`, {
+          method: 'PUT',
+          headers: { ...auth, 'Content-Type': 'application/json', 'X-Admin-Lang': 'tr' },
+          body: JSON.stringify({ ...baseConfig, adminToken: 'module-token', adminPort: -1 }),
+        });
+        assert.equal(badPortTr.status, 400);
+        assert.equal((await badPortTr.json()).error, '"adminPort" 0 ile 65535 arasında bir tam sayı olmalı.');
 
         const oldText = fs.readFileSync(adminConfig, 'utf8');
         const saved = await fetch(`${base}/api/config`, {
@@ -435,6 +494,13 @@ test('smoke tests with a fake LLM', async (t) => {
         assert.equal(JSON.parse(fs.readFileSync(adminConfig, 'utf8')).mergeDelayMs, 250);
         assert.equal(fs.readFileSync(`${adminConfig}.bak`, 'utf8'), oldText);
         assert.ok(logs.includes('logs.adminConfigSaved'));
+
+        const noAuthTr = await fetch(`${base}/api/status`, { headers: { 'X-Admin-Lang': 'tr' } });
+        assert.equal(noAuthTr.status, 401);
+        assert.deepEqual(await noAuthTr.json(), { ok: false, error: 'Yetkisiz.', code: 'unauthorized' });
+        const notFoundTr = await fetch(`${base}/api/nope`, { headers: { ...auth, 'X-Admin-Lang': 'tr' } });
+        assert.equal(notFoundTr.status, 404);
+        assert.deepEqual(await notFoundTr.json(), { ok: false, error: 'Bulunamadı.', code: 'notFound' });
 
         const wrongHost = await new Promise((resolve, reject) => {
           const req = http.request(
