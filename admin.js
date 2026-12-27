@@ -10,6 +10,9 @@ const MAX_BODY_BYTES = 512 * 1024;
 
 const ADMIN_MESSAGES = {
   en: {
+    semanticUnavailable: 'Semantic search unavailable. Check the model and index status.',
+    badBackup: 'Set backupIntervalHours to 0–168 and backupKeep to 1–90 (whole numbers).',
+    backupFailed: 'Could not access or verify backups. Check available space and folder permissions.',
     badModel: 'Enter a name, an alias and a local HTTP(S) server URL without a path.',
     modelMissing: 'Profile not found.',
     modelLocked: 'Switch models before editing. Edit the default in Settings.',
@@ -36,6 +39,9 @@ const ADMIN_MESSAGES = {
     adminTokenRequired: '"adminToken" is required when "adminEnabled" is true.',
   },
   tr: {
+    semanticUnavailable: 'Anlam araması kullanılamıyor. Model ve dizin durumunu kontrol edin.',
+    badBackup: 'backupIntervalHours için 0–168, backupKeep için 1–90 arasında tam sayı girin.',
+    backupFailed: 'Yedeklere erişilemedi veya doğrulama başarısız. Boş alanı ve klasör izinlerini kontrol edin.',
     badModel: 'Ad, model takma adı ve yol içermeyen yerel HTTP(S) sunucu adresi girin.',
     modelMissing: 'Profil bulunamadı.',
     modelLocked: 'Önce başka bir modele geçin. Varsayılan profili Ayarlar bölümünden düzenleyin.',
@@ -167,7 +173,10 @@ function validateConfig(cfg) {
   for (const key of ['allowedIds', 'opIds', 'opChatIds']) {
     if (key in cfg && !Array.isArray(cfg[key])) return { key: 'keyMustBeArray', vars: { key } };
   }
-  for (const key of ['adminEnabled', 'enablePcTools', 'replyInGroups', 'replyToSelfChat']) {
+  for (const [key, min, max] of [['backupIntervalHours', 0, 168], ['backupKeep', 1, 90]]) {
+    if (key in cfg && (!Number.isInteger(cfg[key]) || cfg[key] < min || cfg[key] > max)) return { key: 'badBackup' };
+  }
+  for (const key of ['semanticMemory', 'streamMetrics', 'adminEnabled', 'enablePcTools', 'replyInGroups', 'replyToSelfChat']) {
     if (key in cfg && typeof cfg[key] !== 'boolean') return { key: 'keyMustBeBoolean', vars: { key } };
   }
   if ('adminPort' in cfg && !(Number.isInteger(cfg.adminPort) && cfg.adminPort >= 0 && cfg.adminPort <= 65535)) {
@@ -256,6 +265,19 @@ const PAGE = `<!doctype html>
   .tile td:last-child { text-align:right; font-weight:600; }
   .tile td:first-child { color:#526b79; white-space:normal; }
   #restart-status:empty, #models-note:empty { display:none; }
+  .meter { height:9px; border-radius:9px; margin:6px 0 15px; background:#e6eef1; overflow:hidden; }
+  .meter i { display:block; height:100%; background:#158574; border-radius:9px; transition:width .3s; }
+  #ram-bar { background:#4472aa; }
+  .resource { margin-top:14px; }
+  .resource b, .summary b { font-variant-numeric:tabular-nums; }
+  #chart { margin:16px 0 10px; }
+  .chart i:hover { background:#103e42; }
+  .summary { border-top:1px solid #dce5e8; margin-top:14px; padding-top:14px; }
+  #trend-kind { font-size:13px; max-width:100%; }
+  #semantic-note,.notice { padding:12px 14px; background:#eff6f6; border-radius:10px; line-height:1.5; overflow-wrap:anywhere; }
+  #backup-list code { overflow-wrap:anywhere; }
+  #view-backups { overflow-wrap:anywhere; }
+  #backup-note { margin: 12px 0; }
   @media (max-width:750px) {
     main { padding:16px 10px; }
     #panel > div[id^=view-],.tile { padding:14px; }
@@ -302,6 +324,7 @@ const PAGE = `<!doctype html>
       <button type="button" data-tab="chats" data-i18n="tabChats">Chats</button>
       <button type="button" data-tab="memory" data-i18n="memory">Memory</button>
       <button type="button" data-tab="models" data-i18n="models">Models</button>
+      <button type="button" data-tab="backups" data-i18n="backups">Backups</button>
       <button type="button" data-tab="logs" data-i18n="tabLogs">Logs</button>
       <button type="button" data-tab="settings" data-i18n="tabSettings">Settings</button>
     </nav>
@@ -312,9 +335,28 @@ const PAGE = `<!doctype html>
       <div id="metrics" class="metrics"></div>
       <div class="split">
         <div class="tile">
-          <div class="spread"><b data-i18n="trend">Recent responses</b><span class="muted" id="range"></span></div>
+          <div class="spread"><select id="trend-kind" aria-label="Metric">
+            <option value="totalMs" data-i18n="trend"></option>
+            <option value="firstTokenMs" data-i18n="firstToken"></option>
+            <option value="tokensPerSecond" data-i18n="speed"></option>
+          </select><span class="muted" id="range"></span></div>
           <div class="chart" id="chart"></div>
-          <p class="muted" data-i18n="trendHint"></p>
+          <div class="spread muted" id="quantiles"></div>
+          <div class="muted summary" data-i18n="trendHint"></div>
+        </div>
+        <div class="tile">
+          <div class="spread"><b data-i18n="resources"></b><span class="muted" data-i18n="live"></span></div>
+          <div class="resource spread"><span>CPU</span><b id="cpu-value"></b></div>
+          <div class="meter"><i id="cpu-bar"></i></div>
+          <div class="spread"><span>RAM</span><b id="ram-value"></b></div>
+          <div class="meter"><i id="ram-bar"></i></div>
+          <div class="spread muted"><span data-i18n="botRam"></span><b id="bot-ram"></b></div>
+          <div class="summary spread"><span data-i18n="firstToken"></span><b id="first-token"></b></div>
+        </div>
+      </div>
+      <div class="split">
+        <div class="tile"><div class="spread"><b data-i18n="timing"></b><span class="muted" id="sample-count"></span></div>
+          <table><tbody id="timing-body"></tbody></table>
         </div>
         <div class="tile"><b>KV cache</b><table><tbody id="kv-body"></tbody></table></div>
       </div>
@@ -334,7 +376,12 @@ const PAGE = `<!doctype html>
 
     <div id="view-memory" class="hidden">
       <h2 data-i18n="memory"></h2>
+      <p id="semantic-note" class="muted"></p>
       <form id="search-form">
+        <select id="search-mode" aria-label="Search mode">
+          <option value="literal" data-i18n="keyword"></option>
+          <option value="semantic" data-i18n="semanticMode"></option>
+        </select>
         <select id="scope" aria-label="Chat"></select>
         <input id="query" type="search" maxlength="256" autocomplete="off" data-i18n-placeholder="queryHint" aria-label="Search">
         <button type="submit" class="primary" data-i18n="search"></button>
@@ -358,6 +405,14 @@ const PAGE = `<!doctype html>
       </form>
       <p id="models-note" role="status"></p>
       <div id="profiles"></div>
+    </div>
+    <div id="view-backups" class="hidden">
+      <div class="spread"><h2 data-i18n="backups"></h2><button class="primary" id="backup-now" data-i18n="backupNow"></button></div>
+      <p class="notice muted" data-i18n="backupHint"></p>
+      <div id="backup-note" role="status"></div>
+      <div class="spread"><b id="backup-schedule"></b><span class="muted" id="backup-next"></span></div>
+      <p class="muted" data-i18n="restoreHint"></p>
+      <div id="backup-list"></div>
     </div>
     <div id="view-logs" class="hidden">
       <h2 data-i18n="logsTitle">Logs</h2>
@@ -400,6 +455,36 @@ const PAGE = `<!doctype html>
   var STRINGS = {
     en: {
       language: 'Language',
+      firstToken: "First token",
+      resources: "System usage",
+      live: "Every 4 s",
+      botRam: "Bot memory",
+      timing: "Latest reply · ms",
+      lastSteps: "Model queue / slot",
+      lookSend: "Recall / sending",
+      percentiles: "Total P50 / P95",
+      percentilesFirst: "First token P50 / P95",
+      countSamples: "{n} replies",
+      noMetric: "No data for this metric",
+      reused: "Reused prompt tokens",
+      keyword: "Keyword",
+      semanticMode: "Semantic",
+      semanticHint: "Describe what you remember",
+      sem_ready: "Local MiniLM · {n} messages waiting for indexing",
+      sem_missing: "To enable semantic search, run npm run setup:semantic and restart the bot.",
+      sem_off: "Semantic search is off in Settings.",
+      sem_error: "Unable to load MiniLM. Run npm run setup:semantic and restart.",
+      sem_loading: "Loading the local model…",
+      similarity: "Similarity",
+      backups: "Backups",
+      backupNow: "Back up now",
+      backupDone: "Backup created and verified.",
+      backupEmpty: "No backups yet",
+      backupSchedule: "Every {h} h · Keep {n}",
+      backupOff: "Manual backups · Keep {n}",
+      backupNext: "Next backup",
+      backupHint: "SQLite snapshots in backups/ contain private chats, summaries, indexes and model profiles. They exclude config.json and WhatsApp credentials. Clearing a chat leaves its backups intact.",
+      restoreHint: "To restore, stop the bot, move memory.sqlite and its sidecars to a safe folder, then run the command below the chosen snapshot.",
       restartButton: 'Restart bot',
       logout: 'Log out',
       loginTitle: 'Log in',
@@ -512,6 +597,36 @@ const PAGE = `<!doctype html>
     },
     tr: {
       language: 'Dil',
+      firstToken: "İlk token",
+      resources: "Sistem kullanımı",
+      live: "4 sn arayla",
+      botRam: "Bot belleği",
+      timing: "Son yanıt · ms",
+      lastSteps: "Model kuyruğu / slot",
+      lookSend: "Hafıza arama / gönderim",
+      percentiles: "Toplam P50 / P95",
+      percentilesFirst: "İlk token P50 / P95",
+      countSamples: "{n} yanıt",
+      noMetric: "Bu ölçüm için veri yok",
+      reused: "Yeniden kullanılan istem tokenları",
+      keyword: "Kelime",
+      semanticMode: "Anlam",
+      semanticHint: "Hatırladığınız konuyu yazın",
+      sem_ready: "Yerel MiniLM · {n} mesaj dizinleme bekliyor",
+      sem_missing: "Anlam araması için npm run setup:semantic çalıştırıp botu yeniden başlatın.",
+      sem_off: "Anlam araması Ayarlar bölümünde kapalı.",
+      sem_error: "MiniLM yüklenemedi. npm run setup:semantic çalıştırıp yeniden başlatın.",
+      sem_loading: "Yerel model yükleniyor…",
+      similarity: "Benzerlik",
+      backups: "Yedekler",
+      backupNow: "Şimdi yedekle",
+      backupDone: "Yedek oluşturuldu ve doğrulandı.",
+      backupEmpty: "Henüz yedek yok",
+      backupSchedule: "Her {h} saatte bir · Son {n} yedek saklanır",
+      backupOff: "Elle yedekleme · Son {n} yedek saklanır",
+      backupNext: "Sonraki yedek",
+      backupHint: "backups/ klasöründeki SQLite kopyaları özel sohbetleri, özetleri, dizinleri ve model profillerini içerir. config.json ve WhatsApp oturumu yedeklenmez. Sohbeti silmek yedekleri etkilemez.",
+      restoreHint: "Geri yüklemek için botu durdurun. memory.sqlite dosyasını ve ek dosyalarını güvenli bir klasöre taşıyıp seçtiğiniz yedeğin altındaki komutu çalıştırın.",
       restartButton: 'Botu yeniden başlat',
       logout: 'Çıkış yap',
       loginTitle: 'Giriş yap',
@@ -731,6 +846,7 @@ const PAGE = `<!doctype html>
     token = '';
     searchSeq++;
     $('results').replaceChildren();
+    $('backup-list').replaceChildren();
     $('query').value = '';
     $('settings-text').value = '';
     $('token').value = '';
@@ -787,6 +903,21 @@ const PAGE = `<!doctype html>
     }).join('');
   }
 
+  function renderTrend(history) {
+    const key = $('trend-kind').value;
+    const unit = key === 'tokensPerSecond' ? ' t/s' : ' ms';
+    const values = history.map(p => p[key]).filter(Number.isFinite);
+    const max = Math.max(1, ...values);
+    const mean = values.reduce((n,v) => n + v, 0) / values.length;
+    $('range').textContent = values.length ? t('avg') + ' ' + Number(mean.toFixed(2)) + unit : '';
+    $('chart').innerHTML = values.map(v => '<i title="' + v + unit + '" style="height:' + (v / max * 100) + '%"></i>').join('') ||
+      '<span class="muted">' + t(history.length ? 'noMetric' : 'waiting') + '</span>';
+    const sorted = values.slice().sort((a,b) => a-b);
+    $('quantiles').textContent = values.length ? 'P50  ' + sorted[Math.ceil(sorted.length * .5) - 1] + unit +
+      '   ·   P95  ' + sorted[Math.ceil(sorted.length * .95) - 1] + unit + '   ·   ' + t('countSamples', {n:values.length}) : '';
+  }
+  $('trend-kind').onchange = () => refreshCurrent();
+
   async function refreshStatus() {
     var data = await api('/api/status');
     var s = data.status || {};
@@ -803,13 +934,31 @@ const PAGE = `<!doctype html>
       return '<div class="tile' + (i ? '' : ' accent') + '"><span class="muted">' + esc(pair[0]) +
         '</span><strong>' + esc(pair[1]) + '</strong></div>';
     }).join('');
-    var max = Math.max(1, ...history.map(p => p.totalMs));
-    var mean = history.reduce((n,p) => n + p.totalMs, 0) / history.length;
-    $('range').textContent = history.length ? t('avg') + ' ' + Math.round(mean) + ' ms' : '';
-    $('chart').innerHTML = history.map(p => '<i title="' + Number(p.totalMs) + ' ms" style="height:' + (p.totalMs / max * 100) + '%"></i>').join('') ||
-      '<span class="muted">' + t('waiting') + '</span>';
+    renderTrend(history);
+    const hw = s.system || {}, summary = s.performance || {};
+    const ram = hw.totalBytes ? 100 * hw.usedBytes / hw.totalBytes : 0;
+    const gib = n => (n / 1073741824).toFixed(1);
+    $('cpu-value').textContent = hw.cpuPercent == null ? '—' : hw.cpuPercent + '%';
+    $('cpu-bar').style.width = (hw.cpuPercent || 0) + '%';
+    $('ram-value').textContent = hw.totalBytes ? gib(hw.usedBytes) + ' / ' + gib(hw.totalBytes) + ' GiB' : '—';
+    $('ram-bar').style.width = ram + '%';
+    $('bot-ram').textContent = hw.botBytes ? Math.round(hw.botBytes / 1048576) + ' MiB' : '—';
+    $('first-token').textContent = perf.firstTokenMs == null ? '—' : perf.firstTokenMs + ' ms';
+    $('sample-count').textContent = t('countSamples', { n: summary.samples || 0 });
+    const pair = (a,b) => metric(a) + ' / ' + metric(b);
+    rows('timing-body', [
+      [t('lastSteps'), pair(perf.queueMs, perf.slotMs)],
+      [t('promptGeneration'), pair(perf.promptMs, perf.predictedMs)],
+      [t('lookSend'), pair(perf.recallMs, perf.sendMs)],
+      [t('percentiles'), pair(summary.p50Ms, summary.p95Ms)],
+      [t('percentilesFirst'), pair(summary.firstTokenP50Ms, summary.firstTokenP95Ms)]
+    ]);
+    const prompt = perf.cachedTokens + perf.promptTokens;
+    const ratio = perf.cachedTokens != null && perf.promptTokens != null && prompt > 0
+      ? Math.round(100 * perf.cachedTokens / prompt) + '%' : '—';
     rows('kv-body', [
       [t('diskState'), kv.retryAt > Date.now() ? t('paused', { seconds: Math.ceil((kv.retryAt - Date.now()) / 1000) }) : t(kv.enabled ? 'on' : 'off')],
+      [t('reused'), metric(perf.cachedTokens) + ' · ' + ratio],
       [t('kvHits'), metric(kv.hits) + ' / ' + metric(kv.restores)],
       [t('kvSaves'), metric(kv.saves) + ' / ' + metric(kv.misses)],
       [t('kvErrors'), metric(kv.failures)],
@@ -822,11 +971,6 @@ const PAGE = `<!doctype html>
       ['llama-server', s.serverUrl || '-'],
       [t('modelReady'), s.modelReady ? t('yes') : t('no')],
       [t('activeSlot'), s.activeSlot || '-'],
-      [t('queuedMessages'), s.queuedMessages],
-      [t('lastLatency'), metric(perf.totalMs) + ' / ' + metric(perf.queueMs)],
-      [t('promptGeneration'), metric(perf.promptMs) + ' / ' + metric(perf.predictedMs)],
-      [t('speed'), metric(perf.tokensPerSecond)],
-      [t('cachedTokens'), metric(perf.cachedTokens)],
       [t('pcTools'), s.pcToolsEnabled ? t('on') : t('off')],
       [t('replyInGroups'), s.replyInGroups ? t('on') : t('off')],
       [t('chatsInMemory'), (s.memoryChats || 0) + ' / ' + (s.archiveChats || 0)],
@@ -851,9 +995,18 @@ const PAGE = `<!doctype html>
   }
 
   var searchSeq = 0, cursor = null, searchParams = {};
+  async function refreshSemantic() {
+    const { status } = await api('/api/status');
+    const info = status.semantic || { state:'missing' };
+    $('semantic-note').textContent = t('sem_' + info.state, { n: info.pending });
+    $('search-mode').options[1].disabled = info.state !== 'ready';
+    if (info.state !== 'ready') $('search-mode').value = 'literal';
+    $('query').placeholder = t($('search-mode').value === 'semantic' ? 'semanticHint' : 'queryHint');
+  }
+
   async function openMemory() {
     try {
-      const data = await api('/api/chats');
+      const [data] = await Promise.all([api('/api/chats'), refreshSemantic()]);
       const selection = $('scope').value;
       $('scope').innerHTML = '<option value="">' + t('allChats') + '</option>' +
         data.chats.map(c => '<option value="' + esc(c.jid) + '">' + esc(c.jid) + '</option>').join('');
@@ -866,8 +1019,13 @@ const PAGE = `<!doctype html>
     const seq = ++searchSeq;
     if (!more) {
       cursor = null;
-      searchParams = { query: $('query').value.trim(), jid: $('scope').value };
+      searchParams = { query: $('query').value.trim(), jid: $('scope').value, mode: $('search-mode').value };
       $('results').replaceChildren();
+      if (searchParams.mode === 'semantic' && !searchParams.query) {
+        $('older').classList.add('hidden');
+        $('memory-note').textContent = t('semanticHint');
+        return;
+      }
     }
     $('older').classList.add('hidden');
     $('memory-note').textContent = t('working');
@@ -878,6 +1036,7 @@ const PAGE = `<!doctype html>
       const markup = data.messages.map(m => {
         const when = m.created ? new Date(m.created).toLocaleString(lang) : t('imported');
         return '<article class="entry"><div class="spread"><b>' + esc(m.jid) + '</b><span class="muted">' +
+          (Number.isFinite(m.score) ? t('similarity') + ' ' + m.score.toFixed(2) + ' · ' : '') +
           esc(m.role) + ' · ' + esc(when) + '</span></div><p>' + esc(m.content) + '</p></article>';
       }).join('');
       $('results').insertAdjacentHTML('beforeend', markup);
@@ -887,6 +1046,10 @@ const PAGE = `<!doctype html>
     } catch (e) { if (seq === searchSeq) $('memory-note').textContent = e.message; }
   }
   $('search-form').onsubmit = e => { e.preventDefault(); searchArchive(false); };
+  $('search-mode').onchange = () => {
+    $('query').placeholder = t($('search-mode').value === 'semantic' ? 'semanticHint' : 'queryHint');
+    searchArchive(false);
+  };
   $('scope').onchange = () => searchArchive(false);
   $('older').onclick = () => searchArchive(true);
 
@@ -977,6 +1140,36 @@ const PAGE = `<!doctype html>
     modelAction(action, {id});
   };
 
+  let backupRequested = false;
+  async function refreshBackups(create = false) {
+    if (backupRequested) return;
+    const btn = $('backup-now'), note = $('backup-note');
+    if (create) {
+      backupRequested = true;
+      btn.disabled = true;
+      note.className = 'muted';
+      note.textContent = t('working');
+    }
+    try {
+      const data = await api('/api/backups', { method: create ? 'POST' : 'GET' });
+      if (!token || (!create && backupRequested)) return;
+      btn.disabled = data.running;
+      $('backup-schedule').textContent = t(data.interval ? 'backupSchedule' : 'backupOff', { h:data.interval, n:data.keep });
+      $('backup-next').textContent = data.nextAt ? t('backupNext') + ' · ' + new Date(data.nextAt).toLocaleString(lang) : '';
+      $('backup-list').innerHTML = data.files.map(f => '<div class="entry"><div class="spread"><b>' +
+        esc(new Date(f.time).toLocaleString(lang)) + '</b><span class="muted">' + esc(f.name) +
+        '</span></div><p><code>npm run restore -- ' + esc(f.name) + '</code></p></div>').join('') ||
+        '<p class="muted">' + t('backupEmpty') + '</p>';
+      note.className = data.failed ? 'error' : 'ok';
+      note.textContent = data.failed ? t('backupFailed') : data.running ? t('working') : create ? t('backupDone') : '';
+    } catch (e) {
+      btn.disabled = false;
+      note.className = 'error';
+      note.textContent = e.message;
+    } finally { if (create) backupRequested = false; }
+  }
+  $('backup-now').onclick = () => refreshBackups(true);
+
   async function refreshLogs() {
     var data = await api('/api/logs?lines=200');
     $('logs-output').textContent = (data.lines || []).join(String.fromCharCode(10)) || t('noLogs');
@@ -1004,6 +1197,8 @@ const PAGE = `<!doctype html>
     if ($('panel').classList.contains('hidden') || restarting) return;
     try {
       if (currentTab === 'status') await refreshStatus();
+      else if (currentTab === 'backups') await refreshBackups();
+      else if (currentTab === 'memory') await refreshSemantic();
       else if (currentTab === 'chats') {
         if (!clearArmedJid) await refreshChats();
       } else if (currentTab === 'logs') await refreshLogs();
@@ -1016,7 +1211,7 @@ const PAGE = `<!doctype html>
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (btn) {
       btn.classList.toggle('active', btn.getAttribute('data-tab') === name);
     });
-    ['status', 'chats', 'models', 'memory', 'logs', 'settings'].forEach(function (view) {
+    ['status', 'chats', 'models', 'memory', 'backups', 'logs', 'settings'].forEach(function (view) {
       $('view-' + view).classList.toggle('hidden', view !== name);
     });
     if (name === 'memory') openMemory();
@@ -1152,6 +1347,8 @@ export function startAdminServer({
   getModels,
   manageModel,
   searchMemory,
+  semanticSearch,
+  backups,
   restartBot,
   onLog = () => {},
 } = {}) {
@@ -1195,6 +1392,15 @@ export function startAdminServer({
         sendJson(res, 200, { ok: true, status: getStatus() || {} });
         return;
       }
+      if (url.pathname === '/api/backups' && backups && ['GET', 'POST'].includes(req.method)) {
+        try {
+          if (req.method === 'POST') await backups.run();
+          sendJson(res, 200, { ok: true, ...await backups.status() });
+        } catch {
+          sendApiError(res, 500, lang, 'backupFailed');
+        }
+        return;
+      }
       if (url.pathname === '/api/models' && req.method === 'GET' && getModels) {
         sendJson(res, 200, { ok: true, ...getModels() });
         return;
@@ -1218,10 +1424,20 @@ export function startAdminServer({
           return;
         }
         if (!modelRoute && searchMemory) {
-          const { query = '', jid = '', before = null } = input;
-          if (typeof query !== 'string' || query.length > 256 || typeof jid !== 'string' || jid.length > 120 ||
+          const { query = '', jid = '', before = null, mode = 'literal' } = input;
+          if (!['literal', 'semantic'].includes(mode) || typeof query !== 'string' || query.length > 256 || typeof jid !== 'string' || jid.length > 120 ||
               (before !== null && (!Number.isSafeInteger(before) || before <= 0))) {
             sendApiError(res, 400, lang, 'invalidSearch');
+            return;
+          }
+          if (mode === 'semantic') {
+            if (!query.trim() || before !== null) {
+              sendApiError(res, 400, lang, 'invalidSearch');
+              return;
+            }
+            const messages = await semanticSearch?.({ query, jid });
+            if (!messages) sendApiError(res, 503, lang, 'semanticUnavailable');
+            else sendJson(res, 200, { ok: true, messages, next: null });
             return;
           }
           const results = searchMemory({ query, jid, before, limit: 41 });

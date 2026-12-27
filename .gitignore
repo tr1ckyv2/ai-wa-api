@@ -22,3 +22,5 @@ llama-cpu.json.tmp
 llama-cpu.flags.tmp
 memory.sqlite*
 warmup-*.bin
+semantic-model/
+backups/

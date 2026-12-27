@@ -79,6 +79,23 @@ const server = http.createServer((req, res) => {
         cachePrompt: body.cache_prompt,
         tools: (body.tools || []).map((tool) => tool.function.name),
       });
+      if (body.stream && text === 'speed') {
+        const event = data => res.write('data: ' + JSON.stringify(data) + '\n\n');
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        event({ choices: [{ delta: { role: 'assistant' } }] });
+        setTimeout(() => {
+          event({ choices: [{ delta: { content: 'echo:' } }] });
+          event({ choices: [{ delta: { content: text }, finish_reason: 'stop' }],
+            timings: { prompt_ms: 17, predicted_ms: 80, predicted_per_second: 12.5, prompt_n: 41, cache_n: 123 } });
+          res.end('data: [DONE]\n\n');
+        }, 20);
+        return;
+      }
+      if (body.stream && text === 'json-only') {
+        res.writeHead(400);
+        res.end('stream not supported');
+        return;
+      }
       if (body.max_tokens === 1 && holdPrefetch) {
         res.once('close', () => { prefetchAborted = true; });
         return;
@@ -108,7 +125,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
 const tmpDir = fs.mkdtempSync(path.join(repoRoot, 'test', '.tmp-'));
 fs.mkdirSync(path.join(tmpDir, 'slots'), { recursive: true });
-for (const file of ['index.js', 'web.js', 'admin.js', 'models.js', 'memory-store.js', 'doctor.js', 'package.json']) {
+for (const file of ['index.js', 'web.js', 'admin.js', 'models.js', 'memory-store.js', 'semantic.js', 'semantic-worker.js', 'performance.js', 'backups.js', 'doctor.js', 'package.json']) {
   fs.copyFileSync(path.join(repoRoot, file), path.join(tmpDir, file));
 }
 
@@ -418,6 +435,16 @@ test('smoke tests with a fake LLM', async (t) => {
       await bot.clearChatFromAdmin(jid);
     });
 
+    await t.test('an explicit rejection of streaming retries as JSON without inventing TTFT', async () => {
+      const bot = await importIndex('stream-rejection');
+      requests.length = 0;
+      const result = await bot.askLLM('222@s.whatsapp.net', 'friend', 'json-only', ['222'], false);
+      assert.equal(result.text, 'echo:json-only');
+      assert.equal(result.metrics.firstTokenMs, null);
+      assert.equal(requests.length, 2);
+      await bot.clearChatFromAdmin('222@s.whatsapp.net');
+    });
+
     await t.test('group messages from different participants do not merge', async () => {
       fs.writeFileSync(configFile, JSON.stringify({ ...baseConfig, replyInGroups: true }));
       const bot = await importIndex('group');
@@ -504,6 +531,12 @@ test('smoke tests with a fake LLM', async (t) => {
         assert.equal(status.status.lastPerformance.tokensPerSecond, 12.5);
         assert.equal(status.status.lastPerformance.promptMs, 17);
         assert.equal(status.status.lastPerformance.cachedTokens, 123);
+        assert.equal(status.status.lastPerformance.promptTokens, 41);
+        assert.ok(status.status.lastPerformance.firstTokenMs >= 10);
+        assert.equal(status.status.performance.firstTokenP95Ms, status.status.lastPerformance.firstTokenMs);
+        assert.equal(status.status.performance.samples, 1);
+        assert.ok(status.status.system.totalBytes > 0);
+        assert.equal(status.status.semantic.state, 'missing');
         assert.ok(status.status.lastPerformance.totalMs >= 100);
 
         const chats = await (await fetch(`http://127.0.0.1:${port}/api/chats`, { headers: auth })).json();
@@ -516,6 +549,14 @@ test('smoke tests with a fake LLM', async (t) => {
         });
         assert.equal((await fetch(`http://127.0.0.1:${port}/api/models`)).status, 401);
         assert.equal((await fetch(`http://127.0.0.1:${port}/api/memory/search`, { method: 'POST' })).status, 401);
+        assert.equal((await fetch(`http://127.0.0.1:${port}/api/backups`, { method: 'POST' })).status, 401);
+        assert.equal((await fetch(`http://127.0.0.1:${port}/api/backups`)).status, 401);
+        const snapshot = await (await post('backups', {})).json();
+        assert.equal(snapshot.files.length, 1);
+        assert.equal(snapshot.keep, 7);
+        assert.equal(snapshot.interval, 24);
+        assert.equal((await post('memory/search', { query: 'speed', mode: 'semantic' })).status, 503);
+        assert.equal((await post('memory/search', { mode: 'bad' })).status, 400);
         assert.equal((await post('memory/search', { query: 'speed' })).status, 200);
         const found = await (await post('memory/search', { query: 'speed' })).json();
         assert.equal(found.messages.length, 2);

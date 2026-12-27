@@ -155,6 +155,10 @@
   "mergeDelayMs": 350,
   "slotIdleMs": 2000,
   "llmTimeoutMs": 240000,
+  "semanticMemory": true,
+  "backupIntervalHours": 24,
+  "backupKeep": 7,
+  "streamMetrics": true,
   "adminEnabled": false,
   "adminPort": 8787,
   "adminToken": ""
