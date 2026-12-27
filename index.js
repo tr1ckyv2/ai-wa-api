@@ -851,43 +851,52 @@ export async function updateSummary(key, signal) {
 // Tek slot: son turun kaydını ve gerekirse yeni öneki boşta hazırla.
 // Geçmiş ve arşiv bundan bağımsız olarak her turda kalıcı hale gelir.
 function scheduleMaintenance(slotKey, history, opts) {
+  clearTimeout(idleTimer);
   activeSlotKey = slotKey;
   slotDirty = true;
-  idleTimer = setTimeout(() => {
-    if (queuedMessages() || activeSlotKey !== slotKey) return;
-    const controller = new AbortController();
-    maintenance = { controller, slotKey };
-    runSlotOp(async () => {
-      const { signal } = controller;
-      try {
-        if (signal.aborted || activeSlotKey !== slotKey) return;
-        if (opts.prefetch || opts.summarize) {
-          // Özet veya yarım kalmış bir istek kişi slotu olarak kaydedilmemeli.
-          activeSlotKey = null;
-          slotDirty = false;
-          if (opts.summarize) await updateSummary(slotKey, signal);
-          if (signal.aborted) return;
-          const t = Date.now();
-          const system = buildSystemContent(opts.pushName, opts.ids, opts.isSelfChat);
-          await callLLM([
-            { role: 'system', content: system },
-            ...toModelMessages(history, opts.isOp),
-            { role: 'user', content: 'merhaba' },
-          ], opts.isOp, 1, true, { temperature: 0 }, opts.isSelfChat, signal);
-          if (signal.aborted) return;
-          activeSlotKey = slotKey;
-          slotDirty = true;
-          log(T('logs.cacheReady', { seconds: ((Date.now() - t) / 1000).toFixed(1) }));
-        }
-        if (await saveSlotFile(slotFileName(slotKey), slotKey)) slotDirty = false;
-      } catch (e) {
-        if (!signal.aborted) log(T('logs.llmError', { error: e?.message || e }));
-      } finally {
-        maintenance = null;
+  const schedule = () => {
+    idleTimer = setTimeout(() => {
+      if (activeSlotKey !== slotKey) return;
+      // Başka sohbetler sırada bekliyorsa bakımı onlar bitince yap.
+      if (queuedMessages()) {
+        schedule();
+        return;
       }
-    });
-  }, SLOT_IDLE_MS);
-  idleTimer.unref();
+      const controller = new AbortController();
+      maintenance = { controller, slotKey };
+      runSlotOp(async () => {
+        const { signal } = controller;
+        try {
+          if (signal.aborted || activeSlotKey !== slotKey) return;
+          if (opts.prefetch || opts.summarize) {
+            // Özet veya yarım kalmış bir istek kişi slotu olarak kaydedilmemeli.
+            activeSlotKey = null;
+            slotDirty = false;
+            if (opts.summarize) await updateSummary(slotKey, signal);
+            if (signal.aborted) return;
+            const t = Date.now();
+            const system = buildSystemContent(opts.pushName, opts.ids, opts.isSelfChat);
+            await callLLM([
+              { role: 'system', content: system },
+              ...toModelMessages(history, opts.isOp),
+              { role: 'user', content: 'merhaba' },
+            ], opts.isOp, 1, true, { temperature: 0 }, opts.isSelfChat, signal);
+            if (signal.aborted) return;
+            activeSlotKey = slotKey;
+            slotDirty = true;
+            log(T('logs.cacheReady', { seconds: ((Date.now() - t) / 1000).toFixed(1) }));
+          }
+          if (await saveSlotFile(slotFileName(slotKey), slotKey)) slotDirty = false;
+        } catch (e) {
+          if (!signal.aborted) log(T('logs.llmError', { error: e?.message || e }));
+        } finally {
+          maintenance = null;
+        }
+      });
+    }, SLOT_IDLE_MS);
+    idleTimer.unref();
+  };
+  schedule();
 }
 
 // Bot acilinca modeli bir kez isitir; boylece ilk mesajda uzun sistem promptu CPU'da yeniden islenmez.

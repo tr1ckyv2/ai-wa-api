@@ -19,3 +19,4 @@ Thumbs.db
 test/.tmp-*
 llama-cpu.json
 llama-cpu.json.tmp
+llama-cpu.flags.tmp
