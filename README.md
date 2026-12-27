@@ -2,6 +2,8 @@
 
 # ai-wa-api — Local WhatsApp AI Assistant
 
+![ai-wa-api admin panel, Status tab](docs/admin-status.png)
+
 A local-first bridge between WhatsApp and a local LLM.
 It connects to your WhatsApp account with [Baileys](https://github.com/WhiskeySockets/Baileys) and sends messages to a local OpenAI-compatible server ([llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server`).
 No cloud AI API is needed. Messages, memory files and models stay on your computer.

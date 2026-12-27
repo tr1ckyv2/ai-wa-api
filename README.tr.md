@@ -2,6 +2,8 @@
 
 # ai-wa-api — Yerel WhatsApp Yapay Zekâ Asistanı
 
+![ai-wa-api yönetim paneli, Durum sekmesi](docs/admin-status.png)
+
 WhatsApp ile yerel bir dil modeli arasında köprü kuran, önce yerelde çalışan bir araç.
 [Baileys](https://github.com/WhiskeySockets/Baileys) ile WhatsApp hesabına bağlanır ve mesajları yerel, OpenAI uyumlu sunucuya ([llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server`) gönderir.
 Bulut yapay zekâ servisi gerekmez. Mesajlar, bellek dosyaları ve modeller bilgisayarında kalır.
