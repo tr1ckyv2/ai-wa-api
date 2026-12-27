@@ -45,7 +45,8 @@ const ARCHIVE_FILE = 'arsiv.json';
 const QR_FILE = 'qr.png';
 const LOG_FILE = 'bot.log';
 // Sohbet basina kuyruk: art arda gelen mesajlari birlestirme suresi ve LLM zaman asimi.
-const MERGE_DELAY_MS = Number.isFinite(Number(CONFIG.mergeDelayMs)) ? Math.max(0, Number(CONFIG.mergeDelayMs)) : 1500;
+const MERGE_DELAY_MS = Number.isFinite(Number(CONFIG.mergeDelayMs)) ? Math.max(0, Number(CONFIG.mergeDelayMs)) : 350;
+const SLOT_IDLE_MS = Number.isFinite(Number(CONFIG.slotIdleMs)) ? Math.max(0, Number(CONFIG.slotIdleMs)) : 2000;
 const LLM_TIMEOUT_MS = Number(CONFIG.llmTimeoutMs) > 0 ? Number(CONFIG.llmTimeoutMs) : 240000;
 
 // config.json'daki "texts" alanindaki metinler kullanilir; bos birakilan ya da yazilmayan alanlar
@@ -87,6 +88,7 @@ export const DEFAULT_TEXTS = {
     warnEmptyOpChatIds: 'Uyari: opChatIds (veya semaChatIds) bos. OP sohbeti taninmayacak; config.json icinde doldur.',
     slotLoaded: '{label} hafizasi yuklendi ({tokens} token, {seconds} sn).',
     slotSaved: '{label} hafizasi kaydedildi ({tokens} token).',
+    memorySaveFailed: '{file} kaydedilemedi: {error}',
     slotSaveFailed: 'Hafiza kaydedilemedi: {error}',
     cacheReady: 'Onbellek hazir ({seconds} sn).',
     warmupDone: 'Model isindi ({seconds} sn). Ilk cevap artik hizli.',
@@ -280,6 +282,19 @@ export function configNotices() {
 }
 
 const sentIds = new Set();
+const receivedIds = new Set();
+
+// Baileys bağlantı yenilendiğinde aynı bildirimi tekrar gönderebilir.
+// İçeriği değil mesaj kimliğini karşılaştır. İki ayrı "merhaba" geçerli iki mesajdır.
+function alreadyReceived(key, sender) {
+  if (!key.id) return false;
+  const id = JSON.stringify([key.remoteJid, sender, !!key.fromMe, key.id]);
+  if (receivedIds.has(id)) return true;
+  receivedIds.add(id);
+  if (receivedIds.size > 2048) receivedIds.delete(receivedIds.values().next().value);
+  return false;
+}
+
 export const memory = new Map();
 // Llama-server tek slotla calistigi icin LLM turlari sirayla yurur; sohbet kuyruklari bundan bagimsiz ilerler.
 let llmChain = Promise.resolve();
@@ -399,10 +414,19 @@ export function loadMemory() {
   } catch {}
 }
 
-function saveMemory() {
+// Tek yazıcı llmChain. Önce geçici dosyaya yaz, yarım bir JSON bırakma.
+async function saveSnapshot(file, records) {
+  const tmp = file + '.tmp';
   try {
-    fs.writeFileSync(MEMORY_FILE, JSON.stringify(Object.fromEntries(memory), null, 1));
-  } catch {}
+    await fs.promises.writeFile(tmp, JSON.stringify(Object.fromEntries(records)), { mode: 0o600 });
+    await fs.promises.rename(tmp, file);
+  } catch (e) {
+    log(T('logs.memorySaveFailed', { file, error: e.message }));
+  }
+}
+
+function saveHistory() {
+  return Promise.all([saveSnapshot(MEMORY_FILE, memory), saveSnapshot(ARCHIVE_FILE, archive)]);
 }
 
 // Tum sohbetlerin kalici arsivi (kirpilan mesajlar dahil). Hatirlama araci buradan arar.
@@ -416,13 +440,6 @@ export function loadArchive() {
   for (const [jid, msgs] of memory) {
     if (!archive.has(jid)) archive.set(jid, msgs.map((m) => ({ role: m.role, content: m.content })));
   }
-  saveArchive();
-}
-
-function saveArchive() {
-  try {
-    fs.writeFileSync(ARCHIVE_FILE, JSON.stringify(Object.fromEntries(archive), null, 1));
-  } catch {}
 }
 
 function summaryPath(key) {
@@ -456,19 +473,38 @@ function savePending(key, arr) {
   } catch {}
 }
 
-function searchMessages(msgs, query, offset = 0) {
+// Arşiv mesajları değişmez. Türkçe küçük harf dönüşümünü her aramada tekrarlama.
+const normalizedArchives = new WeakMap();
+
+function searchMessages(msgs, query, end = msgs.length) {
   const words = String(query || '').toLocaleLowerCase('tr-TR').split(/[^a-zçğıöşü0-9]+/i).filter((w) => w.length >= 3);
-  if (!words.length || !msgs.length) return [];
-  // Turkce ekleri yakalamak icin 5+ harfli kelimelerde ilk 4 harf kok olarak aranir.
+  if (!words.length) return null;
   const stems = words.map((w) => (w.length >= 5 ? w.slice(0, 4) : w));
+  let normalized = normalizedArchives.get(msgs);
+  if (!normalized) {
+    normalized = new Array(msgs.length);
+    normalizedArchives.set(msgs, normalized);
+  }
+  // Yeniden eskiye tara. Eşitlikte yeni mesajı tut, en fazla 10 adayı sırala.
   const hits = [];
-  msgs.forEach((m, i) => {
-    const text = messageText(m).toLocaleLowerCase('tr-TR');
-    const score = stems.reduce((s, w) => s + (text.includes(w) ? 1 : 0), 0);
-    if (score > 0) hits.push({ i: offset + i, score, m });
-  });
-  hits.sort((a, b) => b.score - a.score || b.i - a.i);
-  return hits.slice(0, 10).sort((a, b) => a.i - b.i);
+  for (let i = end - 1; i >= 0; i--) {
+    const m = msgs[i];
+    let text = normalized[i];
+    if (text === undefined) {
+      const raw = messageText(m);
+      // Türkçeye özel büyük I/İ yoksa ICU yerel ayar aramasını atla.
+      text = /[Iİ]/.test(raw) ? raw.toLocaleLowerCase('tr-TR') : raw.toLowerCase();
+      normalized[i] = text;
+    }
+    let score = 0;
+    for (const term of stems) if (text.includes(term)) score++;
+    if (!score || (hits.length === 10 && hits[9].score >= score)) continue;
+    const pos = hits.findIndex((hit) => hit.score < score);
+    hits.splice(pos < 0 ? hits.length : pos, 0, { i, score, m });
+    if (hits.length > 10) hits.pop();
+    if (hits.length === 10 && hits[9].score === stems.length) break;
+  }
+  return hits.sort((a, b) => a.i - b.i);
 }
 
 // OP sohbetindeki [Sahip] etiketli mesajlar hesap sahibine, [OP] etiketli ya da etiketsiz mesajlar OP kisiye aittir.
@@ -499,9 +535,8 @@ function formatHits(picked) {
 
 export function recallArchive(jid, query) {
   const all = archive.get(jid) || [];
-  const words = String(query || '').toLocaleLowerCase('tr-TR').split(/[^a-zçğıöşü0-9]+/i).filter((w) => w.length >= 3);
-  if (!words.length) return T('tools.recallNoTerm');
   const hits = searchMessages(all, query);
+  if (!hits) return T('tools.recallNoTerm');
   if (!hits.length) return T('tools.recallNoHits');
   return formatHits(hits);
 }
@@ -513,9 +548,9 @@ function autoRecallText(jid, query, currentHistoryLen) {
   const olderCount = Math.max(0, all.length - currentHistoryLen);
   if (!olderCount) return '';
   // Kisa tut: mesajin sonuna eklendigi icin her cevapta yeniden islenir, uzun olursa cevabi yavaslatir.
-  const hits = searchMessages(all.slice(0, olderCount), query).slice(0, 6);
-  if (!hits.length) return '';
-  return hits
+  const hits = searchMessages(all, query, olderCount);
+  if (!hits?.length) return '';
+  return hits.slice(0, 6)
     .map(({ m }) => `${speakerOf(m)}: ${messageText(m).slice(0, 220)}`)
     .join('\n')
     .slice(0, 1400);
@@ -588,6 +623,16 @@ let modelReady = false;
 let prepareStarted = false;
 // Slot 0'daki KV hangi sohbete ait: 'warmup' | 'self' | kisi no | null (bilinmiyor).
 let activeSlotKey = null;
+let slotDirty = false;
+let idleTimer;
+let maintenance;
+
+// Bir sonraki gerçek mesaj, henüz başlamamış bakımı ve spekülatif üretimi iptal eder.
+// Başlamış disk işlemleri ise slot değişmeden önce tamamlanmalı.
+function cancelMaintenance() {
+  clearTimeout(idleTimer);
+  maintenance?.controller.abort();
+}
 // WhatsApp baglanti durumu; yonetim arayuzu durum sekmesinde gosterilir.
 let waConnected = false;
 let waAccount = '';
@@ -627,14 +672,17 @@ export function parseCommand(raw) {
 async function clearChatBySlotKey(jid, slotKey) {
   // Devam eden LLM turu bitmeden slot dosyalarini silme.
   return runLlmTurn(async () => {
+    if (slotKey && (activeSlotKey === slotKey || maintenance?.slotKey === slotKey)) cancelMaintenance();
     memory.delete(jid);
     archive.delete(jid);
-    saveMemory();
-    saveArchive();
+    await saveHistory();
     if (slotKey) {
       await runSlotOp(async () => {
         removeFiles([summaryPath(slotKey), pendingPath(slotKey), path.join(SLOT_DIR, slotFileName(slotKey))]);
-        if (activeSlotKey === slotKey) activeSlotKey = null;
+        if (activeSlotKey === slotKey) {
+          activeSlotKey = null;
+          slotDirty = false;
+        }
       });
     }
   });
@@ -729,7 +777,10 @@ async function saveSlotFile(filename, label) {
     });
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
-      log(T('logs.slotSaved', { label, tokens: data.n_saved || 0 }));
+      if (data.n_saved > 0) {
+        log(T('logs.slotSaved', { label, tokens: data.n_saved }));
+        return true;
+      }
     }
   } catch (e) {
     log(T('logs.slotSaveFailed', { error: e?.message || e }));
@@ -738,13 +789,16 @@ async function saveSlotFile(filename, label) {
 
 // Kisi degisince: onceki kisinin hafizasini kaydeder, yeni kisinin hafizasini yukler.
 async function useContactSlot(key) {
+  cancelMaintenance();
   await slotChain;
   if (activeSlotKey === key) return;
   await runSlotOp(async () => {
     if (activeSlotKey === key) return;
-    if (activeSlotKey && activeSlotKey !== 'warmup') {
+    if (slotDirty && activeSlotKey) {
       await saveSlotFile(slotFileName(activeSlotKey), activeSlotKey);
     }
+    slotDirty = false;
+    activeSlotKey = null;
     if (key === 'warmup') {
       activeSlotKey = 'warmup';
       return;
@@ -760,20 +814,14 @@ async function useContactSlot(key) {
   });
 }
 
-async function saveActiveContactSlot(key) {
-  activeSlotKey = key;
-  await runSlotOp(async () => {
-    if (activeSlotKey !== key) return;
-    await saveSlotFile(slotFileName(key), key);
-  });
-}
-
 // OP kisi icin eski sohbetlerin ozetini uretir; kirpilan mesajlar biriktikce gunceller.
-export async function updateSummary(key) {
+export async function updateSummary(key, signal) {
   const pending = loadPending(key);
   if (!pending.length) return '';
   const old = readTextFile(summaryPath(key));
-  const lines = pending
+  // Uzun süre boşta kalmayan sohbetlerde biriken özet istemini sınırlı tut.
+  const batch = pending.slice(0, Math.max(20, Number(CONFIG.opSummaryBatch) || 10));
+  const lines = batch
     .map((m) => `${speakerOf(m)}: ${messageText(m).slice(0, 400)}`)
     .join('\n');
   const oldBlock = old ? fill(T('summaryOldBlock'), { old }) : '';
@@ -786,59 +834,65 @@ export async function updateSummary(key) {
   });
   try {
     const t = Date.now();
-    const data = await callLLM([{ role: 'user', content: prompt }], false, 420, false);
+    const data = await callLLM([{ role: 'user', content: prompt }], false, 420, false, {}, false, signal);
+    if (signal?.aborted) return '';
     const text = cleanAnswer(data?.choices?.[0]?.message?.content);
     if (!text) return '';
     fs.writeFileSync(summaryPath(key), text);
-    savePending(key, []);
+    savePending(key, pending.slice(batch.length));
     log(T('logs.summaryUpdated', { seconds: ((Date.now() - t) / 1000).toFixed(1), chars: text.length }));
     return text;
   } catch (e) {
-    log(T('logs.summaryFailed', { error: e?.message || e }));
+    if (!signal?.aborted) log(T('logs.summaryFailed', { error: e?.message || e }));
     return '';
   }
 }
 
-// Gecmis kirpildiysa veya arac kullanildiysa slot sonraki mesajin onekine uymaz.
-// Cevabi bekletmeden, sonraki mesajin sabit onekini (sistem + guncel gecmis) sessizce hazirlar.
-function schedulePrefetch(systemContent, history, slotKey, opts = {}) {
-  const snapshot = toModelMessages(history, !!opts.isOp && !opts.isSelfChat);
-  const tools = toolsFor(!!opts.isOp, !!opts.isSelfChat);
+// Tek slot: son turun kaydını ve gerekirse yeni öneki boşta hazırla.
+// Geçmiş ve arşiv bundan bağımsız olarak her turda kalıcı hale gelir.
+function scheduleMaintenance(slotKey, history, opts) {
   activeSlotKey = slotKey;
-  runSlotOp(async () => {
-    if (activeSlotKey !== slotKey) return;
-    if (opts.summarize) {
-      const summary = await updateSummary(slotKey);
-      if (summary && activeSlotKey === slotKey) {
-        systemContent = buildSystemContent(opts.pushName, opts.ids, opts.isSelfChat);
+  slotDirty = true;
+  idleTimer = setTimeout(() => {
+    if (queuedMessages() || activeSlotKey !== slotKey) return;
+    const controller = new AbortController();
+    maintenance = { controller, slotKey };
+    runSlotOp(async () => {
+      const { signal } = controller;
+      try {
+        if (signal.aborted || activeSlotKey !== slotKey) return;
+        if (opts.prefetch || opts.summarize) {
+          // Özet veya yarım kalmış bir istek kişi slotu olarak kaydedilmemeli.
+          activeSlotKey = null;
+          slotDirty = false;
+          if (opts.summarize) await updateSummary(slotKey, signal);
+          if (signal.aborted) return;
+          const t = Date.now();
+          const system = buildSystemContent(opts.pushName, opts.ids, opts.isSelfChat);
+          await callLLM([
+            { role: 'system', content: system },
+            ...toModelMessages(history, opts.isOp),
+            { role: 'user', content: 'merhaba' },
+          ], opts.isOp, 1, true, { temperature: 0 }, opts.isSelfChat, signal);
+          if (signal.aborted) return;
+          activeSlotKey = slotKey;
+          slotDirty = true;
+          log(T('logs.cacheReady', { seconds: ((Date.now() - t) / 1000).toFixed(1) }));
+        }
+        if (await saveSlotFile(slotFileName(slotKey), slotKey)) slotDirty = false;
+      } catch (e) {
+        if (!signal.aborted) log(T('logs.llmError', { error: e?.message || e }));
+      } finally {
+        maintenance = null;
       }
-    }
-    try {
-      const t = Date.now();
-      const res = await fetch(`${CONFIG.serverUrl}/v1/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: CONFIG.model,
-          messages: [{ role: 'system', content: systemContent }, ...snapshot, { role: 'user', content: 'merhaba' }],
-          tools,
-          tool_choice: 'auto',
-          max_tokens: 1,
-          temperature: 0,
-          chat_template_kwargs: NO_THINK,
-        }),
-        signal: AbortSignal.timeout(180000),
-      });
-      if (!res.ok) return;
-      await res.json();
-      log(T('logs.cacheReady', { seconds: ((Date.now() - t) / 1000).toFixed(1) }));
-    } catch {}
-    await saveSlotFile(slotFileName(slotKey), slotKey);
-  });
+    });
+  }, SLOT_IDLE_MS);
+  idleTimer.unref();
 }
 
 // Bot acilinca modeli bir kez isitir; boylece ilk mesajda uzun sistem promptu CPU'da yeniden islenmez.
 async function warmup(attempt = 1) {
+  if (activeSlotKey || modelReady) return;
   try {
     const content = buildSystemContent(OWNER_LABEL, [], true);
     const t = Date.now();
@@ -860,14 +914,11 @@ async function warmup(attempt = 1) {
     await res.json();
     modelReady = true;
     log(T('logs.warmupDone', { seconds: ((Date.now() - t) / 1000).toFixed(0) }));
-    await runSlotOp(async () => {
-      if (activeSlotKey && activeSlotKey !== 'warmup') return;
-      activeSlotKey = 'warmup';
-      await saveSlotFile(SLOT_FILE, T('logs.warmupLabel'));
-    });
+    activeSlotKey = 'warmup';
+    await saveSlotFile(SLOT_FILE, T('logs.warmupLabel'));
   } catch (e) {
     if (attempt < 90) {
-      setTimeout(() => warmup(attempt + 1), 2000);
+      setTimeout(() => runLlmTurn(() => runSlotOp(() => warmup(attempt + 1))), 2000);
     } else {
       log(T('logs.warmupSkipped', { error: e?.message || e }));
     }
@@ -889,7 +940,7 @@ async function prepareModel() {
   await warmup();
 }
 
-async function callLLM(messages, isOp = false, maxTokens = CONFIG.maxReplyTokens, includeTools = true, overrides = {}, isSelfChat = false) {
+async function callLLM(messages, isOp = false, maxTokens = CONFIG.maxReplyTokens, includeTools = true, overrides = {}, isSelfChat = false, signal) {
   // llama-server (OpenAI uyumlu uc nokta). Model adi config.json'dan gelir.
   const body = {
     model: CONFIG.model,
@@ -916,7 +967,9 @@ async function callLLM(messages, isOp = false, maxTokens = CONFIG.maxReplyTokens
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+      signal: signal && AbortSignal.any
+        ? AbortSignal.any([signal, AbortSignal.timeout(LLM_TIMEOUT_MS)])
+        : AbortSignal.timeout(LLM_TIMEOUT_MS),
     });
   } catch (e) {
     if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
@@ -1010,6 +1063,7 @@ async function runTool(name, args, ctx) {
 async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUrl, isOwnerMessage = false) {
   const startedAt = Date.now();
   let usedTokens = 0;
+  const timings = [];
   const isOp = !isSelfChat && isOpUser(ids);
   const isOwner = isOwnerMessage && isOp;
   const isOpTurn = isOp && !isOwner;
@@ -1018,6 +1072,9 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
   const allowPc = ownerTurn && PC_TOOLS_ENABLED;
   const slotKey = contactSlotKey(ids, isSelfChat);
   await useContactSlot(slotKey);
+  const slotMs = Date.now() - startedAt;
+  // Hatalı veya yarım kalmış bir üretimi başka bir sohbet için diske yazma.
+  slotDirty = false;
   const history = memory.get(jid) || [];
   const systemContent = buildSystemContent(pushName, ids, isSelfChat);
   // OP sohbetinde her mesaj yazan kisiyle etiketlenir; model sahip ile OP kisiyi karistirmasin.
@@ -1056,6 +1113,8 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
         retriedRepeat ? { temperature: 1.05, frequency_penalty: 0.5 } : undefined,
         isSelfChat
       );
+      modelReady = true;
+      timings.push(data.timings);
       usedTokens += data.usage?.completion_tokens || 0;
       const msg = data.choices?.[0]?.message || {};
       const calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
@@ -1110,40 +1169,60 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
   const ar = archive.get(jid) || [];
   ar.push({ role: 'user', content: labeledText }, { role: 'assistant', content: answer });
   archive.set(jid, ar);
-  saveArchive();
-  const maxHist = isOp && CONFIG.opMaxHistoryMessages ? CONFIG.opMaxHistoryMessages : CONFIG.maxHistoryMessages;
-  const removed = [];
-  let trimmed = false;
-  // OP sohbetinde gecmis her mesajda 2'li kirpilmaz; sinir asilinca toplu kirpilir.
-  // Boylece onbellek cogu mesajda bozulmaz ve cevaplar hizli kalir.
-  const lowHist = isOp ? Math.max(CONFIG.maxHistoryMessages, maxHist - (CONFIG.opTrimBatch || 10)) : maxHist;
-  while (history.length > maxHist) {
-    while (history.length > lowHist) {
-      removed.push(history.shift());
-      trimmed = true;
-    }
-  }
+  // Tam turlar halinde toplu kırp. Sonraki mesajların ortak önekini koru.
+  const normalLimit = Number.isInteger(CONFIG.maxHistoryMessages) ? Math.max(0, CONFIG.maxHistoryMessages) : 8;
+  const maxHist = isOp ? Math.max(2, Number(CONFIG.opMaxHistoryMessages) || normalLimit) : normalLimit;
+  const lowHist = isOp
+    ? Math.min(maxHist, Math.max(normalLimit, maxHist - (Number(CONFIG.opTrimBatch) || 10)))
+    : Math.min(maxHist, Math.max(2, maxHist - 2));
+  const removed = history.length > maxHist ? history.splice(0, 2 * Math.ceil((history.length - lowHist) / 2)) : [];
   memory.set(jid, history);
-  saveMemory();
+  await saveHistory();
   log(T('logs.reply', { seconds: ((Date.now() - startedAt) / 1000).toFixed(1), tokens: usedTokens, chars: answer.length }));
   let summarize = false;
-  if (isOp && removed.length) {
-    const pending = loadPending(slotKey).concat(removed);
-    savePending(slotKey, pending);
+  if (isOp) {
+    // Ertelenen özet bir sonraki boşlukta, yeni kırpma olmasa da denenir.
+    const pending = loadPending(slotKey);
+    if (removed.length) {
+      pending.push(...removed);
+      savePending(slotKey, pending);
+    }
     summarize = pending.length >= (CONFIG.opSummaryBatch || 10);
   }
-  if (trimmed || usedTool) {
-    // Cevabi bekletmeden sonraki mesajin onbellegini hazirla; ozet ve slot kaydi da arka planda yapilir.
-    schedulePrefetch(systemContent, history, slotKey, { isOp, summarize, pushName, ids, isSelfChat });
-  } else {
-    await saveActiveContactSlot(slotKey);
-  }
-  return { text: answer, screenshots };
+  scheduleMaintenance(slotKey, history, {
+    prefetch: removed.length > 0 || usedTool, summarize, isOp, pushName, ids, isSelfChat,
+  });
+  return { text: answer, screenshots, metrics: modelMetrics(timings, slotMs) };
+}
+
+function modelMetrics(timings, slotMs) {
+  const has = field => timings.every(t => Number.isFinite(t?.[field]));
+  const sum = field => has(field) ? timings.reduce((total, t) => total + t[field], 0) : null;
+  const predictedMs = sum('predicted_ms');
+  // llama.cpp ilk tokenı istem süresinde sayabilir. Sunucunun hızlarını üretim
+  // süreleriyle ağırlıklandır, predicted_n / predicted_ms kısa cevapları şişirir.
+  const rate = predictedMs > 0 && has('predicted_per_second')
+    ? timings.reduce((total, t) => total + t.predicted_per_second * t.predicted_ms, 0) / predictedMs
+    : null;
+  return {
+    requests: timings.length,
+    slotMs,
+    promptMs: sum('prompt_ms'),
+    predictedMs,
+    tokensPerSecond: rate === null ? null : Number(rate.toFixed(2)),
+    cachedTokens: sum('cache_n'),
+  };
 }
 
 // Sohbet kuyruklari ayri calisir; LLM turu tek slotlu sunucuyu korumak icin siraya girer.
 export function askLLM(...args) {
-  return runLlmTurn(() => askLLMInner(...args));
+  const enqueuedAt = Date.now();
+  return runLlmTurn(async () => {
+    const queueMs = Date.now() - enqueuedAt;
+    const result = await askLLMInner(...args);
+    result.metrics.queueMs = queueMs;
+    return result;
+  });
 }
 
 function rememberSent(sent) {
@@ -1171,6 +1250,7 @@ async function reply(sock, jid, text, msg) {
 
 // Sohbet basina kuyruk: her sohbet kendi kuyrugunda islenir; ayni sohbete art arda gelen duz metinler birlestirilir.
 const chatQueues = new Map();
+let lastPerformance = null;
 
 function getChatQueue(jid) {
   let st = chatQueues.get(jid);
@@ -1191,7 +1271,7 @@ function queuedMessages() {
 
 function scheduleChatQueue(jid, st) {
   if (!st.queue.length) return;
-  const next = Math.min(...st.queue.map((item) => item.readyAt));
+  const next = st.queue[0].readyAt;
   const delay = Math.max(0, next - Date.now());
   if (st.timer) clearTimeout(st.timer);
   st.timer = setTimeout(() => {
@@ -1211,13 +1291,15 @@ function enqueueChatJob(job) {
   const now = Date.now();
   if (job.type === 'text') {
     const last = st.queue[st.queue.length - 1];
-    if (last && last.type === 'llm' && last.mergeable) {
+    if (last?.mergeable && last.readyAt > now && last.jobs[0].sender === job.sender &&
+        last.jobs[0].isOwnerTurn === job.isOwnerTurn) {
       last.jobs.push(job);
-      last.readyAt = now + MERGE_DELAY_MS;
+      last.readyAt = Math.min(now + MERGE_DELAY_MS, last.jobs[0].receivedAt + 3 * MERGE_DELAY_MS);
       scheduleChatQueue(job.jid, st);
       return;
     }
-    st.queue.push({ type: 'llm', jobs: [job], mergeable: true, readyAt: now + MERGE_DELAY_MS });
+    if (last?.mergeable) last.readyAt = now;
+    st.queue.push({ type: 'llm', jobs: [job], mergeable: MERGE_DELAY_MS > 0, readyAt: now + MERGE_DELAY_MS });
     scheduleChatQueue(job.jid, st);
     return;
   }
@@ -1307,10 +1389,12 @@ async function processChatItem(item) {
   await sock.sendPresenceUpdate('composing', jid).catch(() => {});
 
   let answer;
+  let metrics;
   let screenshots = [];
   try {
     const res = await askLLM(jid, job.who, content, job.ids, job.isSelfChat, imageDataUrl, job.isOwnerMessage);
     answer = res?.text || '';
+    metrics = res.metrics;
     screenshots = res?.screenshots || [];
   } catch (e) {
     log(T('logs.llmError', { error: e?.message || e }));
@@ -1333,19 +1417,21 @@ async function processChatItem(item) {
     }
   }
   if (!captionSent) await reply(sock, jid, answer, msg);
+  if (metrics) {
+    lastPerformance = { ...metrics, totalMs: Date.now() - jobs[0].receivedAt };
+    log('[perf]', JSON.stringify(lastPerformance));
+  }
   await sock.sendPresenceUpdate('paused', jid).catch(() => {});
 }
 
 // Gelen mesaji filtreler ve sohbetin kuyruguna ekler; LLM cagrisi kuyrukta yapilir.
 export async function handleMessage(sock, msg) {
+  const receivedAt = Date.now();
   const key = msg.key || {};
   const jid = key.remoteJid;
   if (!jid) return;
   if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast')) return;
-  if (key.id && sentIds.has(key.id)) {
-    sentIds.delete(key.id);
-    return;
-  }
+  if (key.id && sentIds.has(key.id)) return;
 
   const isGroup = jid.endsWith('@g.us');
   if (isGroup && !CONFIG.replyInGroups) return;
@@ -1379,6 +1465,8 @@ export async function handleMessage(sock, msg) {
     }
   }
 
+  const sender = isGroup ? (key.participant || msg.participant || key.id || msg) : jid;
+  if (alreadyReceived(key, sender)) return;
   adminJidSlots.set(jid, contactSlotKey(ids, isSelfChat));
   const content = trimmed.slice(1).trim();
   const who = isOwnerMessage ? OWNER_LABEL : msg.pushName || jidId(jid);
@@ -1393,6 +1481,8 @@ export async function handleMessage(sock, msg) {
   );
 
   const job = {
+    receivedAt,
+    sender,
     sock,
     msg,
     jid,
@@ -1417,6 +1507,7 @@ export async function handleMessage(sock, msg) {
     return;
   }
 
+  cancelMaintenance();
   enqueueChatJob({ ...job, type: img ? 'image' : 'text' });
 }
 
@@ -1429,6 +1520,7 @@ function adminStatus() {
     modelReady,
     activeSlot: activeSlotKey || '',
     queuedMessages: queuedMessages(),
+    lastPerformance,
     pcToolsEnabled: PC_TOOLS_ENABLED,
     replyInGroups: CONFIG.replyInGroups === true,
     memoryChats: memory.size,
@@ -1590,17 +1682,16 @@ async function start() {
   });
 }
 
-process.on('uncaughtException', (e) => log(T('logs.uncaughtError', { error: e?.stack || e })));
-process.on('unhandledRejection', (e) => log(T('logs.unhandledRejection', { error: e?.stack || e })));
-
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
+  process.on('uncaughtException', (e) => log(T('logs.uncaughtError', { error: e?.stack || e })));
+  process.on('unhandledRejection', (e) => log(T('logs.unhandledRejection', { error: e?.stack || e })));
   loadMemory();
   loadArchive();
   log(T('logs.start', { model: CONFIG.model }));
   for (const line of configNotices()) log(line);
   startAdmin();
-  prepareModel().catch(() => {});
+  runSlotOp(prepareModel).catch(() => {});
   start().catch((e) => {
     log(T('logs.startupError', { error: e?.stack || e }));
     process.exit(1);

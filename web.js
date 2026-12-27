@@ -48,6 +48,25 @@ export function isWeatherQuery(q) {
   return WEATHER_RE.test(q);
 }
 
+// Only cache public tool results in memory. Share pending requests too, but
+// let the next caller retry a failed or empty lookup immediately.
+const lookups = new Map();
+async function cachedLookup(key, ttlMs, load) {
+  if (key.length > 1024) return load();
+  const prior = lookups.get(key);
+  if (prior && prior.expires > Date.now()) return prior.promise;
+  if (lookups.size >= 128) lookups.delete(lookups.keys().next().value);
+  const entry = { promise: load(), expires: Infinity };
+  lookups.set(key, entry);
+  try {
+    const result = await entry.promise;
+    if (result) entry.expires = Date.now() + ttlMs;
+    return result;
+  } finally {
+    if (entry.expires === Infinity && lookups.get(key) === entry) lookups.delete(key);
+  }
+}
+
 async function geocode(place) {
   const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(place)}&count=1&language=tr&format=json`;
   const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10000) });
@@ -75,7 +94,7 @@ async function weather(q) {
   for (const c of cands) if (!tries.includes(c)) tries.push(c);
   for (const t of tries) {
     try {
-      const g = await geocode(t);
+      const g = await cachedLookup('place:' + t, 3600000, () => geocode(t));
       if (g) {
         place = g;
         break;
@@ -83,6 +102,11 @@ async function weather(q) {
     } catch {}
   }
 
+  const key = JSON.stringify([place.lat, place.lon, place.name]);
+  return cachedLookup('forecast:' + key, 120000, () => forecast(place));
+}
+
+async function forecast(place) {
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}` +
     `&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m` +
@@ -91,14 +115,15 @@ async function weather(q) {
   if (!r.ok) throw new Error('Open-Meteo HTTP ' + r.status);
   const d = await r.json();
   const c = d.current || {};
+  if (!Number.isFinite(c.temperature_2m)) throw new Error('Open-Meteo: eksik sıcaklık verisi');
   const day = d.daily || {};
   const desc = WMO[c.weather_code] || 'bilinmiyor';
   const parts = [
     `${place.name}: şu an ${Math.round(c.temperature_2m)}°C (hissedilen ${Math.round(c.apparent_temperature)}°C), ${desc}, nem %${Math.round(c.relative_humidity_2m)}, rüzgar ${Math.round(c.wind_speed_10m)} km/sa.`,
   ];
-  if (Array.isArray(day.temperature_max) && day.temperature_max.length) {
+  if (Number.isFinite(day.temperature_2m_max?.[0]) && Number.isFinite(day.temperature_2m_min?.[0])) {
     parts.push(
-      `Bugün en düşük ${Math.round(day.temperature_min[0])}°C, en yüksek ${Math.round(day.temperature_max[0])}°C, yağış ihtimali %${day.precipitation_probability_max?.[0] ?? 0}.`,
+      `Bugün en düşük ${Math.round(day.temperature_2m_min[0])}°C, en yüksek ${Math.round(day.temperature_2m_max[0])}°C, yağış ihtimali %${day.precipitation_probability_max?.[0] ?? 0}.`,
     );
   }
   return 'Hava durumu (Open-Meteo): ' + parts.join(' ');
@@ -156,8 +181,13 @@ function shortDate(s) {
 }
 
 export async function search(q) {
-  const lines = [];
   const news = NEWS_RE.test(q);
+  const result = await cachedLookup('search:' + q, news ? 30000 : 60000, () => fetchSearch(q, news));
+  return result || 'Web aramasında sonuç bulunamadı.';
+}
+
+async function fetchSearch(q, news) {
+  const lines = [];
 
   const addGnews = async () => {
     let gn = [];
@@ -200,7 +230,6 @@ export async function search(q) {
     }
   }
 
-  if (!lines.length) return 'Web aramasında sonuç bulunamadı.';
   return lines.join('\n').slice(0, 1800);
 }
 

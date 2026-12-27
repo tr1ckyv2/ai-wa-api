@@ -7,8 +7,9 @@
   "scripts": {
     "start": "node index.js",
     "setup": "node setup.js",
+    "optimize": "node scripts/optimize.mjs",
     "doctor": "node doctor.js",
-    "test": "node --test test/smoke.test.mjs",
+    "test": "node --test test/smoke.test.mjs test/optimize.test.mjs test/web.test.mjs",
     "docs:check": "node scripts/check-docs.mjs"
   },
   "engines": {

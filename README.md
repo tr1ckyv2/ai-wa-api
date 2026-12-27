@@ -18,6 +18,7 @@ The default prompts and tools are in Turkish; you can change the prompts and per
   - **Normal contacts**: the assistant answers as your assistant and does not act as you.
 - **Tools**:
   - `web_search`: weather (Open-Meteo), news and web results (Bing RSS, Google News RSS, Wikipedia). No API keys.
+    The bot keeps up to 128 successful lookups in memory. It reuses news for 30 seconds, general searches for 60 seconds, forecasts for 2 minutes and coordinates for 1 hour. Failed and empty lookups are retried on the next request.
   - `recall_memory`: searches the full chat archive for old details. Used in the OP chat.
   - `pc_run` and `pc_screenshot` (Windows only, owner only, **off by default**): run PowerShell commands and take screenshots, sent as WhatsApp photos. Turn them on with `enablePcTools: true` in `config.json`.
 - **Memory**: recent history per chat (`memory.json`), a full archive (`arsiv.json`), and a rolling summary for the OP chat (`hafiza-ozet-*.txt`).
@@ -25,7 +26,7 @@ The default prompts and tools are in Turkish; you can change the prompts and per
 - **Anti-repeat**: the bot checks its own recent replies and asks the model to rewrite repeated answers.
 - **Chat commands**: `.yardim`, `.durum` and `.hafiza sil` (owner only, asks for confirmation).
 - **Optional admin panel**: off by default. When enabled, it listens only on `127.0.0.1`, needs `adminToken`, shows status, chats and logs, lets you edit `config.json`, clear a chat's memory and restart the bot.
-- **Per-chat queues and merging**: every chat has its own queue, so a slow reply or a message burst in one chat does not block commands or message handling in other chats. Consecutive text messages in the same chat are merged into one reply after a short wait (`mergeDelayMs`, default 1500 ms). With one llama-server slot (`-np 1`), model replies are still generated one at a time. Each LLM request has a timeout (`llmTimeoutMs`, default 240000 ms); on timeout the bot sends the fallback reply and the queue keeps going.
+- **Per-chat queues and merging**: every chat has its own queue, so a slow reply or a message burst in one chat does not block commands or message handling in other chats. Consecutive text messages from the same sender in the same chat are merged into one reply after a short wait (`mergeDelayMs`, default 350 ms). With one llama-server slot (`-np 1`), model replies are still generated one at a time. Each LLM request has a timeout (`llmTimeoutMs`, default 240000 ms); on timeout the bot sends the fallback reply and the queue keeps going.
 
 ## Requirements
 
@@ -109,7 +110,8 @@ copy config.example.en.json config.json
 | `opMaxHistoryMessages` | Recent messages kept for the OP chat (default 20). |
 | `opTrimBatch` / `opSummaryBatch` | OP history is trimmed in batches and summarized after this many removed messages. |
 | `maxReplyTokens` | Maximum tokens for a normal reply (default 120). OP owner turns can use 400 tokens and up to 8 tool rounds. |
-| `mergeDelayMs` | How long to wait (ms) to merge consecutive text messages from the same chat (default 1500). `0` turns the wait off. |
+| `mergeDelayMs` | Wait for more texts from the same sender (default 350 ms). `0` disables merging. A burst can extend the wait to at most three times this interval from the first message. |
+| `slotIdleMs` | Delay before idle KV maintenance after a model reply (default 2000 ms). `0` schedules maintenance immediately. |
 | `llmTimeoutMs` | Timeout for one LLM request in ms (default 240000 = 4 minutes). On timeout the bot sends the fallback reply. |
 | `adminEnabled` | Set `true` to start the optional admin panel (off by default). It listens only on `127.0.0.1` and needs `adminToken`. |
 | `adminPort` | Port for the admin panel on `127.0.0.1` (default 8787). |
@@ -192,6 +194,20 @@ The doctor prints `OK`, `WARN` and `FAIL` lines and exits with code 1 when a che
 
 Use `node doctor.js --config <file>` to check another config file and `node doctor.js --model <path>` to check a model file directly.
 
+## CPU performance and measurement
+
+Existing `config.json` settings take precedence. To shorten the old wait, change `"mergeDelayMs": 1500` to `350` and restart the bot. When a normal chat exceeds the recent history limit, it drops two complete turns where possible. The full history remains in `arsiv.json`.
+
+Replies no longer wait for a slot save. When idle, the bot prepares the next prompt if needed and saves the latest slot. A new request interrupts background generation. Partial caches are discarded. Switching chats saves a dirty slot before restoring the next one. If you force a shutdown before a save, the server can recompute the missing prefix from chat history.
+
+The bot remembers the last 2048 accepted message IDs in memory. A redelivered notification does not trigger a second reply. Identical texts with distinct IDs still work. The admin panel reads the log backwards to retrieve recent lines.
+
+**Windows CPU only**. Stop the bot and llama-server. Run `npm run optimize` from the project folder. `scripts/optimize.mjs` defaults to `C:\LocalAI\llama.cpp\llama-bench.exe` and the example GGUF. Set the `LLAMA_BENCH` and `MODEL` environment variables for other paths. Use a recent llama.cpp build compatible with your CPU. The i7-4930K cannot run AVX2 builds.
+
+The command tests 4, 5, 6, 8 and 12 threads up to the available CPU count, with three repetitions per test. It selects separate thread counts for prompt processing and generation, then compares `-b` and `-ub` combinations. The results go to a local `llama-cpu.json`. Both `start-llama.cmd` and `start-llama-hidden.vbs` use a matching profile on the next launch. The profile applies `-ngl 0`. Rename the file to return to GPU or default settings. The model, 16384 context and single slot are unchanged.
+
+The admin Status tab and `[perf]` lines in `bot.log` show timings for the latest model reply. `totalMs` spans the first message through completion of the WhatsApp send attempt. `queueMs` covers the shared model queue and `slotMs` covers waiting for and switching slots. `promptMs`, `predictedMs`, `tokensPerSecond` and `cachedTokens` use server timings across all model calls in the turn. Missing values appear as a dash in the panel. Compare the same prompts in the same warm chat to evaluate real performance.
+
 ## Admin panel (optional)
 
 The admin panel is off by default. It is an optional local module (`admin.js`) that starts with the bot only when `adminEnabled` is `true` and `adminToken` is not empty. It listens only on `127.0.0.1`, and every API request needs the token.
@@ -227,7 +243,7 @@ The command replies can be changed in `config.json` under `texts.commands` (and 
 
 ## Tests and CI
 
-The repository includes basic smoke tests (`test/smoke.test.mjs`) that use a fake local LLM server. They need no model, GPU or WhatsApp account. Documentation consistency checks live in `scripts/check-docs.mjs`.
+The repository includes basic smoke tests (`test/smoke.test.mjs`) that use a fake local LLM server. Tests also cover cache maintenance and CPU profile selection with fixture results (`test/optimize.test.mjs`) and the web cache (`test/web.test.mjs`). They need no model, GPU or WhatsApp account. Documentation consistency checks live in `scripts/check-docs.mjs`.
 
 ```bash
 npm install

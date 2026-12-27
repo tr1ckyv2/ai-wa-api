@@ -7,6 +7,8 @@ bot.log
 qr.png
 memory.json
 arsiv.json
+memory.json.tmp
+arsiv.json.tmp
 hafiza-ozet-*.txt
 hafiza-bekleyen-*.json
 slot-*.bin
@@ -15,3 +17,5 @@ warmup.bin
 .DS_Store
 Thumbs.db
 test/.tmp-*
+llama-cpu.json
+llama-cpu.json.tmp

@@ -18,6 +18,7 @@ Varsayılan komutlar ve araçlar Türkçedir; kişiliği ve üslubu `config.json
   - **Normal kişiler**: asistan, hesap sahibinin asistanı olarak cevap verir; onun yerine geçmez.
 - **Araçlar**:
   - `web_search`: hava durumu (Open-Meteo), haberler ve web sonuçları (Bing RSS, Google News RSS, Wikipedia). API anahtarı gerekmez.
+    Başarılı sorgular için bellekte en fazla 128 kayıt tutulur. Haberler 30 saniye, genel aramalar 60 saniye, hava durumu 2 dakika ve konumlar 1 saat boyunca yeniden kullanılır. Başarısız veya boş sonuçlar bir sonraki istekte tekrar denenir.
   - `recall_memory`: tüm sohbet arşivinde eski detayları arar. OP sohbetinde kullanılır.
   - `pc_run` ve `pc_screenshot` (yalnızca Windows, yalnızca hesap sahibi, **varsayılan olarak kapalı**): PowerShell komutu çalıştırır ve ekran görüntüsü alır; ekran görüntüsü WhatsApp'a fotoğraf olarak gider. Açmak için `config.json` içinde `enablePcTools: true` yap.
 - **Bellek**: her sohbet için son mesajlar (`memory.json`), tam arşiv (`arsiv.json`) ve OP sohbeti için dönen özet (`hafiza-ozet-*.txt`).
@@ -25,7 +26,7 @@ Varsayılan komutlar ve araçlar Türkçedir; kişiliği ve üslubu `config.json
 - **Tekrarı önleme**: bot son cevaplarını kontrol eder ve tekrarlanan cevabı bir kez daha yazdırır.
 - **Sohbet komutları**: `.yardim`, `.durum` ve `.hafiza sil` (yalnızca sahip, onay ister).
 - **İsteğe bağlı yönetim arayüzü**: varsayılan olarak kapalı. Açıldığında yalnızca `127.0.0.1` üzerinde dinler, `adminToken` ister; durum, sohbetler ve logları gösterir, `config.json` dosyasını düzenlemeye, bir sohbetin hafızasını silmeye ve botu yeniden başlatmaya izin verir.
-- **Sohbet başına kuyruk ve birleştirme**: her sohbetin kendi kuyruğu vardır; bir sohbetteki yavaş cevap ya da mesaj yığılması diğer sohbetlerdeki komutları ve mesaj işlemeyi bekletmez. Aynı sohbete art arda gelen düz metin mesajları kısa bir beklemeden sonra tek cevapta birleştirilir (`mergeDelayMs`, varsayılan 1500 ms). llama-server tek slotla (`-np 1`) çalışırken model cevapları yine sırayla üretilir. Her LLM isteğinin bir zaman aşımı vardır (`llmTimeoutMs`, varsayılan 240000 ms); süre dolunca bot yedek cevabı gönderir ve kuyruk çalışmaya devam eder.
+- **Sohbet başına kuyruk ve birleştirme**: her sohbetin kendi kuyruğu vardır; bir sohbetteki yavaş cevap ya da mesaj yığılması diğer sohbetlerdeki komutları ve mesaj işlemeyi bekletmez. Aynı sohbette aynı kişinin art arda gönderdiği düz metin mesajları kısa bir beklemeden sonra tek cevapta birleştirilir (`mergeDelayMs`, varsayılan 350 ms). llama-server tek slotla (`-np 1`) çalışırken model cevapları yine sırayla üretilir. Her LLM isteğinin bir zaman aşımı vardır (`llmTimeoutMs`, varsayılan 240000 ms); süre dolunca bot yedek cevabı gönderir ve kuyruk çalışmaya devam eder.
 
 ## Gereksinimler
 
@@ -109,7 +110,8 @@ copy config.example.en.json config.json
 | `opMaxHistoryMessages` | OP sohbetinde tutulan son mesaj sayısı (varsayılan 20). |
 | `opTrimBatch` / `opSummaryBatch` | OP geçmişi toplu olarak kırpılır ve bu kadar mesaj çıkarıldıktan sonra özetlenir. |
 | `maxReplyTokens` | Normal cevap için en fazla token (varsayılan 120). OP sohbetinde sahibin turları 400 token ve en fazla 8 araç turu kullanabilir. |
-| `mergeDelayMs` | Aynı sohbetten art arda gelen düz metin mesajlarını birleştirmek için beklenecek süre (ms, varsayılan 1500). `0` beklemesiz yapar. |
+| `mergeDelayMs` | Aynı göndericinin mesajlarını birleştirme süresi (varsayılan 350 ms). `0` birleştirmeyi kapatır. Seri mesajlarda ilk mesajdan itibaren en fazla bu sürenin üç katı beklenir. |
+| `slotIdleMs` | Son model yanıtından sonra önbellek bakımı için beklenecek süre (varsayılan 2000 ms). `0` bakımı hemen sıraya alır. |
 | `llmTimeoutMs` | Bir LLM isteği için zaman aşımı (ms, varsayılan 240000 = 4 dakika). Süre dolunca bot yedek cevabı gönderir. |
 | `adminEnabled` | İsteğe bağlı yönetim arayüzünü başlatmak için `true` yap (varsayılan kapalı). Yalnızca `127.0.0.1` üzerinde dinler ve `adminToken` ister. |
 | `adminPort` | Yönetim arayüzünün `127.0.0.1` üzerindeki portu (varsayılan 8787). |
@@ -192,6 +194,20 @@ Tanılama `OK`, `WARN` ve `FAIL` satırları yazar; bir kontrol başarısızsa �
 
 Başka bir ayar dosyasını kontrol etmek için `node doctor.js --config <dosya>`, doğrudan bir model dosyasını kontrol etmek için `node doctor.js --model <yol>` kullan.
 
+## CPU performansı ve ölçüm
+
+Eski `config.json` ayarları korunur. Önceki bekleme süresini kısaltmak için `"mergeDelayMs": 1500` değerini `350` yapıp botu yeniden başlat. Normal sohbetlerde son mesajlar sınırı aşılınca mümkünse iki soru-cevap çifti birden çıkarılır. Tam geçmiş `arsiv.json` içinde kalır.
+
+Bot yanıtı göndermek için slot kaydını beklemez. Boşta kaldığında gerekirse sonraki istemi hazırlar ve son slotu kaydeder. Yeni bir istek arka plandaki model çalışmasını iptal eder. Yarım bir önbellek kaydedilmez. Sohbet değişirken henüz kaydedilmemiş aktif slot diske yazılır. Zorla kapatmada son KV kaydı eksik kalırsa model geçmişi yeniden işler.
+
+Bot son 2048 kabul edilen mesajın kimliğini bellekte tutar. Aynı bildirim tekrar gelirse ikinci bir cevap üretmez. Farklı mesaj kimliklerine sahip aynı metinler işlenir. Yönetim paneli günlük dosyasını sondan okuyarak yalnızca son satırları getirir.
+
+**Windows, yalnızca CPU**. Botu ve llama-server'ı durdur. Proje dizininde `npm run optimize` çalıştır. `scripts/optimize.mjs` varsayılan olarak `C:\LocalAI\llama.cpp\llama-bench.exe` ve örnek GGUF dosyasını kullanır. Yollar farklıysa `LLAMA_BENCH` ve `MODEL` ortam değişkenlerini ayarla. CPU ile uyumlu güncel bir llama.cpp derlemesi kullan. i7-4930K, AVX2 gerektiren derlemeleri çalıştıramaz.
+
+Komut 4, 5, 6, 8 ve 12 iş parçacığını işlemci sınırları içinde üçer kez dener. İstem işleme ve üretim için ayrı sonuçları seçer, ardından `-b` ve `-ub` değerlerini karşılaştırır. Sonuçlar yerel `llama-cpu.json` dosyasına yazılır. `start-llama.cmd` ve `start-llama-hidden.vbs` eşleşen profili sonraki açılışta kullanır. Profil `-ngl 0` ayarını uygular. GPU'ya veya eski ayarlara dönmek için dosyayı yeniden adlandır. Model, 16384 bağlam uzunluğu ve tek slot ayarı korunur.
+
+Yönetim panelinin Durum sekmesi ve `bot.log` içindeki `[perf]` satırı son model yanıtını gösterir. `totalMs` ilk mesajdan WhatsApp gönderim işlemi bitene kadar geçen süredir. `queueMs` yalnızca ortak model kuyruğunu, `slotMs` slot bekleme ve değiştirmeyi ölçer. `promptMs`, `predictedMs`, `tokensPerSecond` ve `cachedTokens` sunucunun bildirdiği tüm model turlarını kapsar. Eksik değerler panelde çizgiyle gösterilir. Gerçek kazancı görmek için aynı sohbeti ısınmadan sonra aynı istemlerle karşılaştır.
+
 ## Yönetim arayüzü (opsiyonel)
 
 Yönetim arayüzü varsayılan olarak kapalıdır. İsteğe bağlı yerel bir modüldür (`admin.js`); botla yalnızca `adminEnabled` `true` ve `adminToken` boş değilse başlar. Sadece `127.0.0.1` üzerinde dinler; her API isteği token ister.
@@ -227,7 +243,7 @@ Komut cevapları `config.json` içindeki `texts.commands` bölümünden (komut l
 
 ## Testler ve CI
 
-Depoda sahte bir yerel LLM sunucusu kullanan temel duman testleri (`test/smoke.test.mjs`) var. Model, GPU veya WhatsApp hesabı gerekmez. Belge tutarlılık kontrolleri `scripts/check-docs.mjs` dosyasında.
+Depoda sahte bir yerel LLM sunucusu kullanan temel duman testleri (`test/smoke.test.mjs`) var. Testler ayrıca önbellek işlemlerini ve örnek ölçümlerle CPU profili seçimini (`test/optimize.test.mjs`) ve web önbelleğini (`test/web.test.mjs`) doğrular. Model, GPU veya WhatsApp hesabı gerekmez. Belge tutarlılık kontrolleri `scripts/check-docs.mjs` dosyasında.
 
 ```bash
 npm install

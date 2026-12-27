@@ -34,6 +34,9 @@ async function waitFor(check, timeoutMs = 2000, stepMs = 20) {
 }
 
 const requests = [];
+const saves = [];
+let holdPrefetch = false;
+let prefetchAborted = false;
 let active = 0;
 let maxActive = 0;
 
@@ -49,8 +52,13 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (req.url.startsWith('/slots/')) {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ n_saved: 1, n_restored: 0 }));
+    let raw = '';
+    req.on('data', chunk => (raw += chunk));
+    req.on('end', () => {
+      if (req.url.endsWith('action=save')) saves.push(JSON.parse(raw).filename);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ n_saved: 1, n_restored: 0 }));
+    });
     return;
   }
   if (req.method === 'POST' && req.url === '/v1/chat/completions') {
@@ -63,9 +71,14 @@ const server = http.createServer((req, res) => {
       const delay = text.includes('cokyavas') ? 1600 : text.includes('yavas') ? 300 : 20;
       requests.push({
         text,
+        prefetch: body.max_tokens === 1,
         model: body.model,
         tools: (body.tools || []).map((tool) => tool.function.name),
       });
+      if (body.max_tokens === 1 && holdPrefetch) {
+        res.once('close', () => { prefetchAborted = true; });
+        return;
+      }
       active++;
       maxActive = Math.max(maxActive, active);
       setTimeout(() => {
@@ -76,6 +89,7 @@ const server = http.createServer((req, res) => {
           JSON.stringify({
             choices: [{ message: { role: 'assistant', content: 'echo:' + text } }],
             usage: { completion_tokens: 2 },
+            timings: { prompt_ms: 17, predicted_ms: 80, predicted_n: 2, predicted_per_second: 12.5, cache_n: 123 },
           })
         );
       }, delay);
@@ -199,6 +213,19 @@ test('smoke tests with a fake LLM', async (t) => {
       assert.equal(requests.length, 1);
     });
 
+    await t.test('redelivered IDs do not trigger another model call or pollute merged text', async () => {
+      requests.length = sent.length = 0;
+      await send(222, 'test', { id: 'delivery' });
+      await send(222, 'test', { id: 'delivery' });
+      assert.ok(await waitFor(() => sentTo(222).length === 1));
+      assert.equal(requests[0].text, 'test');
+      await send(222, 'test', { id: 'delivery' });
+      await send(333, 'test', { id: 'delivery' });
+      await send(222, 'test', { id: 'new-delivery' });
+      assert.ok(await waitFor(() => sentTo(222).length === 2 && sentTo(333).length === 1));
+      assert.deepEqual(requests.map(r => r.text), ['test', 'test', 'test']);
+    });
+
     await t.test('OP chat tags and no PC tools when disabled', async () => {
       requests.length = 0;
       sent.length = 0;
@@ -210,6 +237,19 @@ test('smoke tests with a fake LLM', async (t) => {
       await send(111, 'naber', { id: 'own1', fromMe: true });
       assert.ok(await waitFor(() => requests.length === 2 && sentTo(111).length === 2));
       assert.ok(requests[1].text.startsWith('[Alex]: naber'));
+    });
+
+    await t.test('rapid OP and owner messages keep separate authors and permissions', async () => {
+      // A fresh history avoids triggering the anti-repeat retry on the fake LLM's echoed OP note.
+      await m.clearChatFromAdmin('111@s.whatsapp.net');
+      requests.length = sent.length = 0;
+      await send(111, 'ilk');
+      await send(111, 'ikinci', { fromMe: true });
+      assert.ok(await waitFor(() => sentTo(111).length === 2));
+      assert.equal(requests.length, 2);
+      assert.ok(requests[0].text.startsWith('[Jordan]: ilk'));
+      assert.ok(!requests[0].text.includes('ikinci'));
+      assert.equal(requests[1].text, '[Alex]: ikinci');
     });
 
     await t.test('chat commands work without the LLM', async () => {
@@ -273,6 +313,106 @@ test('smoke tests with a fake LLM', async (t) => {
       sent.length = 0;
       await send(333, 'sonra');
       assert.ok(await waitFor(() => sentTo(333).some((item) => item.text === 'echo:sonra'), 1500));
+      await m.clearChatFromAdmin('333@s.whatsapp.net');
+    });
+
+    await t.test('bursts coalesce saves, trim in pairs and persist the full archive', async () => {
+      fs.writeFileSync(configFile, JSON.stringify({ ...baseConfig, slotIdleMs: 100 }));
+      const bot = await importIndex('cache');
+      const jid = '222@s.whatsapp.net';
+      const ask = (id, text) => bot.askLLM(id + '@s.whatsapp.net', 'friend', text, [String(id)], false);
+      saves.length = requests.length = 0;
+      for (let i = 0; i < 10; i++) await ask(222, 'test' + i);
+      assert.equal(requests.length, 10);
+      assert.equal(saves.length, 0);
+      assert.equal(bot.memory.get(jid).length, 8);
+      assert.equal(JSON.parse(fs.readFileSync('arsiv.json', 'utf8'))[jid].length, 20);
+      assert.ok(await waitFor(() => saves.length === 1));
+      await bot.slotChain;
+      assert.deepEqual(saves, ['slot-222.bin']);
+      await ask(333, 'switch');
+      assert.equal(saves.length, 1, 'a clean slot should not be saved again');
+      await ask(222, 'return');
+      assert.deepEqual(saves, ['slot-222.bin', 'slot-333.bin']);
+      assert.equal(bot.memory.get(jid).length, 6);
+      assert.ok(await waitFor(() => saves.length === 3));
+      await bot.slotChain;
+      assert.equal(requests.filter(r => r.prefetch).length, 1);
+      assert.equal(saves[2], 'slot-222.bin');
+      await ask(222, 'clear');
+      await bot.clearChatFromAdmin(jid);
+      await sleep(150);
+      assert.equal(saves.length, 3, 'cleared slots must not be recreated by a timer');
+      assert.ok(!JSON.parse(fs.readFileSync('arsiv.json', 'utf8'))[jid]);
+    });
+
+    await t.test('foreground requests interrupt speculative generation without saving partial KV', async () => {
+      fs.writeFileSync(configFile, JSON.stringify({ ...baseConfig, slotIdleMs: 60, maxHistoryMessages: 2 }));
+      const bot = await importIndex('interrupt');
+      requests.length = saves.length = 0;
+      holdPrefetch = true;
+      try {
+        const ask = (id, text) => bot.askLLM(id + '@s.whatsapp.net', 'friend', text, [String(id)], false);
+        await ask(222, 'first');
+        await ask(222, 'second');
+        assert.ok(await waitFor(() => requests.some(r => r.prefetch)));
+        const result = await ask(333, 'next');
+        assert.equal(result.text, 'echo:next');
+        assert.ok(await waitFor(() => prefetchAborted));
+        assert.ok(!saves.includes('slot-222.bin'));
+        await bot.clearChatFromAdmin('333@s.whatsapp.net');
+      } finally {
+        holdPrefetch = false;
+      }
+    });
+
+    await t.test('a deferred OP summary is retried even without another trim', async () => {
+      const cfg = { ...baseConfig, maxHistoryMessages: 2, opMaxHistoryMessages: 6,
+        opTrimBatch: 4, opSummaryBatch: 4, slotIdleMs: 100 };
+      fs.writeFileSync(configFile, JSON.stringify(cfg));
+      const bot = await importIndex('summary');
+      const jid = '111@s.whatsapp.net';
+      const ask = text => bot.askLLM(jid, 'Alex', text, ['111'], false, '', true);
+      for (let i = 1; i <= 4; i++) await ask('turn ' + i);
+      const pending = () => JSON.parse(fs.readFileSync('hafiza-bekleyen-111.json', 'utf8'));
+      assert.equal(pending().length, 6);
+      await ask('follow up');
+      assert.equal(bot.memory.get(jid).length, 4);
+      assert.ok(await waitFor(() => fs.existsSync('hafiza-ozet-111.txt')));
+      await bot.slotChain;
+      assert.deepEqual(pending(), []);
+      assert.ok(fs.readFileSync('hafiza-ozet-111.txt', 'utf8').includes('turn 1'));
+      await bot.clearChatFromAdmin(jid);
+    });
+
+    await t.test('group messages from different participants do not merge', async () => {
+      fs.writeFileSync(configFile, JSON.stringify({ ...baseConfig, replyInGroups: true }));
+      const bot = await importIndex('group');
+      const jid = '555@g.us';
+      requests.length = sent.length = 0;
+      for (const participant of ['222@s.whatsapp.net', '333@s.whatsapp.net']) {
+        await bot.handleMessage(sock, {
+          key: { remoteJid: jid, participant, id: 'g' + ++msgN },
+          message: { conversation: '.hello' },
+        });
+      }
+      assert.ok(await waitFor(() => sent.length === 2));
+      assert.deepEqual(requests.map(r => r.text), ['hello', 'hello']);
+      await bot.clearChatFromAdmin(jid);
+    });
+
+    await t.test('Turkish archive ranking keeps recent ties and strong older matches', () => {
+      const jid = 'test@s.whatsapp.net';
+      const messages = [{ role: 'user', content: 'İZMİR çok güzel' }];
+      for (let i = 0; i < 15; i++) messages.push({ role: 'user', content: 'İzmir kayıt-' + i + '.' });
+      m.archive.set(jid, messages);
+      const found = m.recallArchive(jid, 'İzmir güzel');
+      assert.equal(found.split('\n').length, 10);
+      assert.ok(found.includes('İZMİR çok güzel'));
+      assert.ok(!found.includes('kayıt-5.'));
+      assert.ok(found.endsWith('kayıt-14.'));
+      assert.equal(m.recallArchive(jid, 'İzmir güzel'), found);
+      m.archive.delete(jid);
     });
 
     await t.test('admin panel is off by default and needs a token', async () => {
@@ -315,6 +455,9 @@ test('smoke tests with a fake LLM', async (t) => {
         });
         assert.equal(badAuth.status, 401);
 
+        sent.length = 0;
+        await send(222, 'speed');
+        assert.ok(await waitFor(() => sentTo(222).length === 1));
         m.memory.set('222@s.whatsapp.net', [{ role: 'user', content: 'hi' }]);
         m.archive.set('222@s.whatsapp.net', [
           { role: 'user', content: 'hi' },
@@ -330,6 +473,10 @@ test('smoke tests with a fake LLM', async (t) => {
         assert.equal(status.status.model, 'fake-model');
         assert.equal(status.status.serverUrl, baseConfig.serverUrl);
         assert.equal(status.status.memoryChats, 1);
+        assert.equal(status.status.lastPerformance.tokensPerSecond, 12.5);
+        assert.equal(status.status.lastPerformance.promptMs, 17);
+        assert.equal(status.status.lastPerformance.cachedTokens, 123);
+        assert.ok(status.status.lastPerformance.totalMs >= 100);
 
         const chats = await (await fetch(`http://127.0.0.1:${port}/api/chats`, { headers: auth })).json();
         assert.equal(chats.chats[0].jid, '222@s.whatsapp.net');
@@ -426,6 +573,13 @@ test('smoke tests with a fake LLM', async (t) => {
         assert.equal(restarts, 1);
         const logData = await (await fetch(`${base}/api/logs?lines=2`, { headers: auth })).json();
         assert.deepEqual(logData.lines, ['line2', 'line3']);
+        const longLine = 'İzmir🛠️'.repeat(3000);
+        fs.writeFileSync(adminLog, 'eski\r\n'.repeat(8000) + longLine + '\r\nson');
+        const tail = await (await fetch(`${base}/api/logs?lines=2`, { headers: auth })).json();
+        assert.deepEqual(tail.lines, [longLine, 'son']);
+        fs.writeFileSync(adminLog, '');
+        const empty = await (await fetch(`${base}/api/logs`, { headers: auth })).json();
+        assert.deepEqual(empty.lines, []);
         const cfgData = await (await fetch(`${base}/api/config`, { headers: auth })).json();
         assert.equal(cfgData.path, 'admin-config.json');
         assert.equal(cfgData.config.model, 'fake-model');

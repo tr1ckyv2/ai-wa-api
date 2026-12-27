@@ -87,6 +87,31 @@ function sendJson(res, status, data, extraHeaders = {}) {
   res.end(JSON.stringify(data));
 }
 
+// Read backwards until we have the requested tail and a complete first line.
+// Decode once so a UTF-8 character or CRLF can span two blocks.
+async function readLogTail(filename, count) {
+  const file = await fs.promises.open(filename, 'r');
+  try {
+    let { size } = await file.stat();
+    const blocks = [];
+    let breaks = 0;
+    while (size > 0 && breaks <= count) {
+      const length = Math.min(size, 16 * 1024);
+      size -= length;
+      const block = Buffer.allocUnsafe(length);
+      const { bytesRead } = await file.read(block, 0, length, size);
+      if (bytesRead !== length) break; // The file was truncated during the read.
+      blocks.push(block);
+      for (const byte of block) if (byte === 10) breaks++;
+    }
+    const lines = Buffer.concat(blocks.reverse()).toString('utf8').split(/\r?\n/);
+    if (lines.at(-1) === '') lines.pop();
+    return lines.slice(-count);
+  } finally {
+    await file.close();
+  }
+}
+
 function tokenMatches(header, token) {
   const m = /^Bearer\s+(.+)$/i.exec(String(header || '').trim());
   if (!m) return false;
@@ -313,6 +338,10 @@ const PAGE = `<!doctype html>
       no: 'no',
       activeSlot: 'Active slot',
       queuedMessages: 'Queued messages',
+      lastLatency: 'Last reply / LLM queue (ms)',
+      promptGeneration: 'Prompt / generation (ms)',
+      speed: 'Generation (tokens/s)',
+      cachedTokens: 'Cached tokens',
       pcTools: 'PC tools',
       replyInGroups: 'Reply in groups',
       on: 'on',
@@ -397,6 +426,10 @@ const PAGE = `<!doctype html>
       no: 'hayır',
       activeSlot: 'Etkin slot',
       queuedMessages: 'Kuyruktaki mesajlar',
+      lastLatency: 'Son cevap / model kuyruğu (ms)',
+      promptGeneration: 'İstem / üretim (ms)',
+      speed: 'Üretim (token/sn)',
+      cachedTokens: 'Önbellekteki token sayısı',
       pcTools: 'Bilgisayar araçları',
       replyInGroups: 'Gruplarda cevapla',
       on: 'açık',
@@ -605,6 +638,8 @@ const PAGE = `<!doctype html>
   async function refreshStatus() {
     var data = await api('/api/status');
     var s = data.status || {};
+    var perf = s.lastPerformance || {};
+    function metric(value) { return value == null ? '-' : value; }
     rows('status-body', [
       ['WhatsApp', s.whatsappConnected ? t('connected') : t('notConnected')],
       [t('account'), s.whatsappAccount || '-'],
@@ -613,6 +648,10 @@ const PAGE = `<!doctype html>
       [t('modelReady'), s.modelReady ? t('yes') : t('no')],
       [t('activeSlot'), s.activeSlot || '-'],
       [t('queuedMessages'), s.queuedMessages],
+      [t('lastLatency'), metric(perf.totalMs) + ' / ' + metric(perf.queueMs)],
+      [t('promptGeneration'), metric(perf.promptMs) + ' / ' + metric(perf.predictedMs)],
+      [t('speed'), metric(perf.tokensPerSecond)],
+      [t('cachedTokens'), metric(perf.cachedTokens)],
       [t('pcTools'), s.pcToolsEnabled ? t('on') : t('off')],
       [t('replyInGroups'), s.replyInGroups ? t('on') : t('off')],
       [t('chatsInMemory'), (s.memoryChats || 0) + ' / ' + (s.archiveChats || 0)],
@@ -873,12 +912,8 @@ export function startAdminServer({
       if (url.pathname === '/api/logs' && req.method === 'GET') {
         const wanted = Number(url.searchParams.get('lines') || 200);
         const count = Number.isInteger(wanted) ? Math.min(500, Math.max(1, wanted)) : 200;
-        let lines = [];
-        try {
-          lines = fs.readFileSync(logFile, 'utf8').split(/\r?\n/);
-          if (lines.length && lines[lines.length - 1] === '') lines.pop();
-        } catch {}
-        sendJson(res, 200, { ok: true, lines: lines.slice(-count) });
+        const lines = await readLogTail(logFile, count).catch(() => []);
+        sendJson(res, 200, { ok: true, lines });
         return;
       }
       if (url.pathname === '/api/config' && req.method === 'GET') {
