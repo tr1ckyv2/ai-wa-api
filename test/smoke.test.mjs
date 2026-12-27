@@ -299,6 +299,7 @@ test('smoke tests with a fake LLM', async (t) => {
         const pageText = await page.text();
         assert.ok(pageText.includes('ai-wa-api admin'));
         assert.ok(pageText.includes('Clear memory'));
+        assert.ok(pageText.includes('Restart bot'));
 
         const noAuth = await fetch(`http://127.0.0.1:${port}/api/status`);
         assert.equal(noAuth.status, 401);
@@ -361,6 +362,7 @@ test('smoke tests with a fake LLM', async (t) => {
       fs.writeFileSync(adminLog, 'line1\nline2\nline3\n');
       const logs = [];
       const cleared = [];
+      let restarts = 0;
       const admin = startAdminServer({
         port: 0,
         token: 'module-token',
@@ -370,6 +372,9 @@ test('smoke tests with a fake LLM', async (t) => {
         getChats: () => [{ jid: '222@s.whatsapp.net', recent: 2, archived: 4, lastRole: 'assistant', lastMessage: 'hi' }],
         clearChat: async (jid) => {
           cleared.push(jid);
+        },
+        restartBot: () => {
+          restarts++;
         },
         onLog: (key) => logs.push(key),
       });
@@ -393,6 +398,14 @@ test('smoke tests with a fake LLM', async (t) => {
         assert.equal(del.status, 200);
         assert.deepEqual(await del.json(), { ok: true, jid: '222@s.whatsapp.net' });
         assert.deepEqual(cleared, ['222@s.whatsapp.net']);
+
+        const restartNoAuth = await fetch(`${base}/api/restart`, { method: 'POST' });
+        assert.equal(restartNoAuth.status, 401);
+        const restartRes = await fetch(`${base}/api/restart`, { method: 'POST', headers: auth });
+        assert.equal(restartRes.status, 200);
+        assert.deepEqual(await restartRes.json(), { ok: true, restarting: true });
+        for (let i = 0; i < 50 && restarts === 0; i++) await sleep(20);
+        assert.equal(restarts, 1);
         const logData = await (await fetch(`${base}/api/logs?lines=2`, { headers: auth })).json();
         assert.deepEqual(logData.lines, ['line2', 'line3']);
         const cfgData = await (await fetch(`${base}/api/config`, { headers: auth })).json();

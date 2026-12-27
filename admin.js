@@ -110,6 +110,7 @@ const PAGE = `<!doctype html>
   pre { margin: 0; padding: 12px; background: #0f1720; color: #d7e2ee; border-radius: 8px; overflow: auto; max-height: 520px; font-size: 12px; line-height: 1.45; }
   textarea { width: 100%; min-height: 420px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; line-height: 1.45; padding: 12px; border-radius: 8px; border: 1px solid #b8c4d2; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -117,7 +118,10 @@ const PAGE = `<!doctype html>
 <main>
   <header>
     <h1>ai-wa-api admin</h1>
-    <button id="logout" class="hidden" type="button">Log out</button>
+    <div class="header-actions">
+      <button id="restart" class="hidden danger" type="button">Restart bot</button>
+      <button id="logout" class="hidden" type="button">Log out</button>
+    </div>
   </header>
 
   <section id="login">
@@ -137,6 +141,7 @@ const PAGE = `<!doctype html>
       <button type="button" data-tab="logs">Logs</button>
       <button type="button" data-tab="settings">Settings</button>
     </nav>
+    <p id="restart-status" class="muted"></p>
 
     <div id="view-status">
       <h2>Status</h2>
@@ -165,7 +170,7 @@ const PAGE = `<!doctype html>
 
     <div id="view-settings" class="hidden">
       <h2>Settings</h2>
-      <p class="muted">Edit <code>config.json</code> and save. A backup is written to <code>config.json.bak</code>. Restart the bot to apply changes.</p>
+      <p class="muted">Edit <code>config.json</code> and save. A backup is written to <code>config.json.bak</code>. Then click <strong>Restart bot</strong> at the top to apply changes.</p>
       <div class="row">
         <button type="button" id="settings-reload">Reload</button>
         <button type="button" id="settings-save" class="primary">Save</button>
@@ -183,6 +188,8 @@ const PAGE = `<!doctype html>
   var currentTab = 'status';
   var timer = null;
   var clearArmedJid = null;
+  var restartArmed = false;
+  var restarting = false;
 
   function esc(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
@@ -190,11 +197,23 @@ const PAGE = `<!doctype html>
     });
   }
 
+  function resetRestartButton() {
+    restartArmed = false;
+    var btn = $('restart');
+    btn.textContent = 'Restart bot';
+    btn.classList.remove('confirm');
+    btn.disabled = false;
+  }
+
   function showLogin(message) {
     token = '';
     clearArmedJid = null;
+    restarting = false;
+    resetRestartButton();
+    $('restart-status').textContent = '';
     sessionStorage.removeItem('adminToken');
     $('panel').classList.add('hidden');
+    $('restart').classList.add('hidden');
     $('logout').classList.add('hidden');
     $('login').classList.remove('hidden');
     $('login-error').textContent = message || '';
@@ -204,6 +223,7 @@ const PAGE = `<!doctype html>
   function showPanel() {
     $('login').classList.add('hidden');
     $('panel').classList.remove('hidden');
+    $('restart').classList.remove('hidden');
     $('logout').classList.remove('hidden');
     $('login-error').textContent = '';
     if (!timer) timer = setInterval(refreshCurrent, 4000);
@@ -283,7 +303,7 @@ const PAGE = `<!doctype html>
     catch (e) { msg.textContent = 'Invalid JSON: ' + e.message; msg.className = 'error'; return; }
     try {
       await api('/api/config', { method: 'PUT', body: JSON.stringify(parsed) });
-      msg.textContent = 'Saved. Restart the bot to apply the changes.';
+      msg.textContent = 'Saved. Click Restart bot at the top to apply the changes.';
       msg.className = 'ok';
     } catch (e) {
       msg.textContent = 'Could not save: ' + e.message;
@@ -292,7 +312,7 @@ const PAGE = `<!doctype html>
   }
 
   async function refreshCurrent() {
-    if ($('panel').classList.contains('hidden')) return;
+    if ($('panel').classList.contains('hidden') || restarting) return;
     try {
       if (currentTab === 'status') await refreshStatus();
       else if (currentTab === 'chats') {
@@ -336,6 +356,48 @@ const PAGE = `<!doctype html>
   });
 
   $('logout').addEventListener('click', function () { showLogin(''); });
+  $('restart').addEventListener('click', async function () {
+    if (restarting) return;
+    if (!restartArmed) {
+      restartArmed = true;
+      $('restart').textContent = 'Confirm restart';
+      $('restart').classList.add('confirm');
+      $('restart-status').textContent = 'Click "Confirm restart" again to restart the bot.';
+      return;
+    }
+    restarting = true;
+    $('restart').disabled = true;
+    $('restart').textContent = 'Restarting...';
+    $('restart-status').textContent = 'Restarting the bot... waiting for it to come back.';
+    try {
+      await api('/api/restart', { method: 'POST' });
+    } catch (e) {
+      if (e.message === 'unauthorized') return;
+      restarting = false;
+      resetRestartButton();
+      $('restart-status').textContent = 'Could not restart: ' + e.message;
+      return;
+    }
+    var back = false;
+    for (var i = 0; i < 60; i++) {
+      await new Promise(function (resolve) { setTimeout(resolve, 1000); });
+      try {
+        await api('/api/status');
+        back = true;
+        break;
+      } catch (e) {
+        if (e.message === 'unauthorized') return;
+      }
+    }
+    restarting = false;
+    resetRestartButton();
+    if (back) {
+      $('restart-status').textContent = 'Bot restarted.';
+      refreshCurrent();
+    } else {
+      $('restart-status').textContent = 'The bot did not come back in 60 seconds. Check bot.log.';
+    }
+  });
   $('tabs').addEventListener('click', function (ev) {
     var btn = ev.target && ev.target.closest ? ev.target.closest('button[data-tab]') : null;
     if (btn) selectTab(btn.getAttribute('data-tab'));
@@ -394,6 +456,7 @@ export function startAdminServer({
   getStatus = () => ({}),
   getChats = () => [],
   clearChat,
+  restartBot,
   onLog = () => {},
 } = {}) {
   const tokenValue = String(token || '').trim();
@@ -492,6 +555,19 @@ export function startAdminServer({
         fs.writeFileSync(configPath, `${JSON.stringify(cfg, null, 2)}\n`);
         onLog('logs.adminConfigSaved');
         sendJson(res, 200, { ok: true, restartRequired: true });
+        return;
+      }
+      if (url.pathname === '/api/restart' && req.method === 'POST') {
+        if (typeof restartBot !== 'function') {
+          sendJson(res, 501, { ok: false, error: 'Restarting is not available.' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, restarting: true });
+        setImmediate(() => {
+          Promise.resolve()
+            .then(() => restartBot())
+            .catch((e) => onLog('logs.adminError', { error: e?.message || e }));
+        });
         return;
       }
       sendJson(res, 404, { ok: false, error: 'Not found.' });

@@ -124,6 +124,8 @@ export const DEFAULT_TEXTS = {
     adminError: 'Yonetim arayuzu baslatilamadi: {error}',
     adminConfigSaved: 'Ayarlar yonetim arayuzunden kaydedildi. Degisiklikler yeniden baslatinca gecerli olur.',
     adminChatCleared: 'Sohbet hafizasi yonetim arayuzunden silindi: {jid}',
+    adminRestarting: 'Bot yonetim arayuzunden yeniden baslatiliyor...',
+    adminRestartFailed: 'Bot yeniden baslatilamadi: {error}',
   },
   replies: {
     empty: 'Buyur? 😊',
@@ -592,6 +594,8 @@ let waAccount = '';
 let waLid = '';
 // Sohbet JID'ine gore slot anahtari; yonetim arayuzunden hafiza silerken kullanilir.
 const adminJidSlots = new Map();
+let adminHandle = null;
+let restartInProgress = false;
 export let slotChain = Promise.resolve();
 
 // Slot islemlerini sirayla calistirir.
@@ -1466,6 +1470,51 @@ export async function clearChatFromAdmin(jid) {
   log(T('logs.adminChatCleared', { jid }));
 }
 
+// Yonetim arayuzunden botu yeniden baslatir. systemd/launchd servisi kendisi yeniden baslatir;
+// elle calistirildiysa ayni komutla yeni bir surec baslatilir ve eski surec kapanir.
+function restartBot() {
+  if (restartInProgress) return;
+  restartInProgress = true;
+  log(T('logs.adminRestarting'));
+  const managed = Boolean(process.env.INVOCATION_ID || process.env.JOURNAL_STREAM || process.env.XPC_SERVICE_NAME);
+  setTimeout(async () => {
+    if (managed) {
+      // ai-wa-api.service Restart=on-failure kullanir; sifirdan farkli cikis kodu yeniden baslatir.
+      process.exit(1);
+      return;
+    }
+    try {
+      if (adminHandle) await adminHandle.stop();
+    } catch {}
+    try {
+      const child = spawn(process.execPath, process.argv.slice(1), {
+        cwd: ROOT,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      let failed = false;
+      child.once('error', (e) => {
+        failed = true;
+        log(T('logs.adminRestartFailed', { error: e?.message || e }));
+      });
+      child.unref();
+      setTimeout(() => {
+        if (!failed) {
+          process.exit(0);
+          return;
+        }
+        restartInProgress = false;
+        adminHandle = startAdmin();
+      }, 300);
+    } catch (e) {
+      log(T('logs.adminRestartFailed', { error: e?.message || e }));
+      restartInProgress = false;
+      adminHandle = startAdmin();
+    }
+  }, 400);
+}
+
 // Yonetim arayuzunu baslatir; kapaliysa ya da token bossa sunucu acilmaz.
 export function startAdmin() {
   if (!ADMIN_ENABLED) return null;
@@ -1473,7 +1522,7 @@ export function startAdmin() {
     log(T('logs.adminNoToken'));
     return null;
   }
-  return startAdminServer({
+  adminHandle = startAdminServer({
     port: ADMIN_PORT,
     token: ADMIN_TOKEN,
     configPath: path.join(ROOT, 'config.json'),
@@ -1481,8 +1530,10 @@ export function startAdmin() {
     getStatus: adminStatus,
     getChats: adminChats,
     clearChat: clearChatFromAdmin,
+    restartBot,
     onLog: (key, vars) => log(T(key, vars)),
   });
+  return adminHandle;
 }
 
 async function start() {

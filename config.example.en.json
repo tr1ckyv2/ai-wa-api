@@ -90,7 +90,9 @@
       "adminNoToken": "Admin panel not started: adminToken is empty (fill it in config.json).",
       "adminError": "Admin panel could not start: {error}",
       "adminConfigSaved": "Settings saved from the admin panel. Restart the bot to apply the changes.",
-      "adminChatCleared": "Chat memory deleted from the admin panel: {jid}"
+      "adminChatCleared": "Chat memory deleted from the admin panel: {jid}",
+      "adminRestarting": "Bot restart requested from the admin panel...",
+      "adminRestartFailed": "Could not restart the bot: {error}"
     },
     "replies": {
       "empty": "Yes? \ud83d\ude0a",
