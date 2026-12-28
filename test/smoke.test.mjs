@@ -379,6 +379,32 @@ test('smoke tests with a fake LLM', async (t) => {
       assert.ok(!bot.store.chat(jid));
     });
 
+    await t.test('slots saved before a config change are not restored', async () => {
+      fs.writeFileSync(configFile, JSON.stringify({ ...baseConfig, slotIdleMs: 100 }));
+      const bot = await importIndex('stale-config');
+      const ask = (id, text) => bot.askLLM(id + '@s.whatsapp.net', 'friend', text, [String(id)], false);
+      const before = saves.length;
+      await ask(222, 'seed');
+      assert.ok(await waitFor(() => saves.length > before));
+      await bot.slotChain;
+      const file = saves[saves.length - 1];
+      const slotPath = path.join(tmpDir, 'slots', file);
+      fs.writeFileSync(slotPath, 'slot');
+      const past = new Date(Date.now() - 60000);
+      fs.utimesSync(slotPath, past, past);
+      fs.utimesSync(configFile, new Date(), new Date());
+      const next = await importIndex('stale-config-next');
+      restores.length = 0;
+      requests.length = 0;
+      await next.askLLM('222@s.whatsapp.net', 'friend', 'after', ['222'], false);
+      await next.slotChain;
+      assert.equal(requests.length, 1);
+      assert.ok(!restores.includes(file), 'stale slot must not be restored');
+      const afterSaves = saves.length;
+      assert.ok(await waitFor(() => saves.length > afterSaves));
+      await next.clearChatFromAdmin('222@s.whatsapp.net');
+    });
+
     await t.test('a missing slot API pauses disk requests while chat generation continues', async () => {
       fs.writeFileSync(configFile, JSON.stringify({ ...baseConfig, slotIdleMs: 5000 }));
       const bot = await importIndex('no-slots');

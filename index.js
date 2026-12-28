@@ -674,10 +674,30 @@ function slotRequestFailed(status) {
   if ([404, 405, 501].includes(status)) kv.retryAt = Date.now() + 60_000;
 }
 
+// Sistem istemini degistiren dosyalar (config.json, sahip profili) slot dosyasindan yeniyse
+// kayitli KV eski isteme aittir; geri yuklemek onbellege yaramaz, bosuna slot degistirir.
+function slotNeedsRebuild(filename) {
+  try {
+    const st = fs.statSync(path.join(SLOT_DIR, filename));
+    if (!st.size) return true;
+    const deps = ['config.json', CONFIG.owner?.profileFile].filter(Boolean);
+    for (const f of deps) {
+      try {
+        const full = path.isAbsolute(f) ? f : path.join(ROOT, f);
+        if (fs.statSync(full).mtimeMs > st.mtimeMs) return true;
+      } catch {}
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 // Kayitli slot KV'sini geri yukler; boylece sistem promptu ve gecmis CPU'da yeniden islenmez.
 // Dosya yoksa sunucuya hic sormayiz: basarisiz geri yukleme slot 0'daki mevcut KV'yi siliyor.
 async function restoreSlotFile(filename, label) {
   if (!profiles.active.cache || Date.now() < kv.retryAt) return false;
+  if (slotNeedsRebuild(filename)) return false;
   const full = path.join(SLOT_DIR, filename);
   try {
     if (!fs.existsSync(full) || fs.statSync(full).size === 0) return false;
@@ -852,10 +872,11 @@ function scheduleMaintenance(slotKey, history, opts) {
 
 // OP sohbeti (Sema) icin acilista arka planda slot onbellegini hazirlar.
 function opSlotNeedsPrewarm(slotKey) {
+  const filename = slotFileName(slotKey);
+  if (slotNeedsRebuild(filename)) return true;
   try {
-    const st = fs.statSync(path.join(SLOT_DIR, slotFileName(slotKey)));
-    if (!st.size) return true;
-    for (const f of ['config.json', 'memory.sqlite', 'memory.sqlite-wal']) {
+    const st = fs.statSync(path.join(SLOT_DIR, filename));
+    for (const f of ['memory.sqlite', 'memory.sqlite-wal']) {
       try {
         if (fs.statSync(path.join(ROOT, f)).mtimeMs > st.mtimeMs) return true;
       } catch {}
