@@ -219,6 +219,27 @@ test('smoke tests with a fake LLM', async (t) => {
       m = await importIndex(4);
     });
 
+    await t.test('inline screenshot tags and identity guard', async () => {
+      assert.deepEqual(m.extractInlinePcCalls('ekranı göster <pc_screenshot />'), {
+        text: 'ekranı göster',
+        calls: [{ name: 'pc_screenshot', args: {} }],
+      });
+      assert.deepEqual(m.extractInlinePcCalls('<PC_SCREENSHOT data-x="1"></PC_SCREENSHOT>'), {
+        text: '',
+        calls: [{ name: 'pc_screenshot', args: {} }],
+      });
+      assert.deepEqual(m.extractInlinePcCalls('normal <pc_screenshotx>'), {
+        text: 'normal <pc_screenshotx>',
+        calls: [],
+      });
+      for (const args of [['Alex Smith', [], true], ['User222', ['222'], false], ['Jordan', ['111'], false]]) {
+        const prompt = m.buildSystemContent(...args);
+        assert.ok(prompt.includes('Kimlik kuralı (her zaman geçerli)'));
+        assert.ok(!prompt.includes('{ownerLabel}'));
+        assert.ok(!prompt.includes('{op}'));
+      }
+    });
+
     await t.test('normal contact reply and non-dot message is ignored', async () => {
       requests.length = 0;
       sent.length = 0;

@@ -74,8 +74,10 @@ async function openPassive(ftp) {
   const reply = await ftp.cmd('PASV');
   const m = /\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)/.exec(reply);
   assert.ok(m, 'PASV reply: ' + reply);
+  assert.match(reply, /^227 Entering Passive Mode \(127,0,0,1,/);
   const port = Number(m[5]) * 256 + Number(m[6]);
   const data = net.connect(port, '127.0.0.1');
+  data.on('error', () => {});
   await once(data, 'connect');
   return data;
 }
@@ -122,11 +124,9 @@ test('controller: shows drives, reads and writes outside project, and refuses ro
   const drive = path.parse(os.tmpdir()).root.slice(0, 2).toUpperCase();
   const driveRoot = '/' + drive;
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-ftp-drive-'));
-  const unusedRoot = path.join(temp, 'unused-ftp-root');
   const workDir = path.join(temp, 'work');
   const virtDir = toVirtual(workDir);
   const controller = createFtpServer({
-    root: unusedRoot,
     host: '127.0.0.1',
     port: 2121,
     username: 'admin',
@@ -160,6 +160,11 @@ test('controller: shows drives, reads and writes outside project, and refuses ro
       assert.equal(upload.entry.path, virtDir + '/a.txt');
       assert.equal(upload.run, null);
       assert.equal(fs.readFileSync(path.join(workDir, 'a.txt'), 'utf8'), 'disk-content');
+
+      await assert.rejects(
+        controller.uploadFromRequest(virtDir + '/bad.', Readable.from([Buffer.from('x')])),
+        /Gecersiz dosya adi/
+      );
 
       const listed = controller.status(virtDir);
       assert.equal(listed.inaccessible, false);
@@ -214,15 +219,17 @@ test('FTP protocol: root drives, CWD drive, STOR/RETR/delete outside project and
   const workDir = path.join(temp, 'work');
   fs.mkdirSync(workDir);
   const virtDir = toVirtual(workDir);
-  const unusedRoot = path.join(temp, 'unused-ftp-root');
+  const runs = [];
   const port = await getFreePort();
   const server = createFtpServer({
-    root: unusedRoot,
     host: '127.0.0.1',
     port,
     username: 'admin',
     password: 'test-password',
-    runFile: async () => ({ ok: true }),
+    runFile: async (filePath, opts) => {
+      runs.push({ filePath, trusted: opts?.trusted });
+      return { ok: true, file: path.basename(filePath), trusted: opts?.trusted === true };
+    },
     log: () => {},
   });
   let sock;
@@ -251,6 +258,23 @@ test('FTP protocol: root drives, CWD drive, STOR/RETR/delete outside project and
     assert.match(await ftp.cmd('SIZE ftp-test.txt'), /^213 14$/);
     assert.equal(await passiveRetr(ftp, 'ftp-test.txt'), 'ftp disk write');
 
+    fs.writeFileSync(path.join(workDir, 'fake.exe'), 'not-a-real-exe');
+    assert.match(await ftp.cmd('SITE EXEC fake.exe'), /^200 Started: fake\.exe \(Administrator\)/);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].filePath, path.join(workDir, 'fake.exe'));
+    assert.equal(runs[0].trusted, false);
+    assert.match(await ftp.cmd('SITE EXEC missing.exe'), /^550/);
+
+    assert.match(await ftp.cmd('MKD bad.'), /^550/);
+    assert.equal(fs.existsSync(path.join(workDir, 'bad')), false);
+    await passiveStore(ftp, 'rename-src.txt', 'x');
+    assert.match(await ftp.cmd('RNFR rename-src.txt'), /^350/);
+    assert.match(await ftp.cmd('RNTO bad.'), /^550/);
+    assert.equal(fs.existsSync(path.join(workDir, 'rename-src.txt')), true);
+    assert.match(await ftp.cmd('RNTO renamed.txt'), /^250/);
+    assert.equal(fs.existsSync(path.join(workDir, 'renamed.txt')), true);
+    assert.match(await ftp.cmd('DELE renamed.txt'), /^250/);
+
     assert.match(await ftp.cmd('MKD nested'), /^257/);
     assert.equal(fs.statSync(path.join(workDir, 'nested')).isDirectory(), true);
     assert.match(await ftp.cmd('RMD nested'), /^250/);
@@ -274,20 +298,116 @@ test('FTP protocol: root drives, CWD drive, STOR/RETR/delete outside project and
   }
 });
 
+test('controller: auto-run starts uploaded executable and upload limit preserves existing file', { skip }, async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-ftp-upload-'));
+  try {
+    const workDir = path.join(temp, 'work');
+    fs.mkdirSync(workDir);
+    const virtDir = toVirtual(workDir);
+    const runs = [];
+    const controller = createFtpServer({
+      host: '127.0.0.1',
+      port: 2121,
+      username: 'admin',
+      password: 'test-password',
+      settingsFile: path.join(temp, 'ftp-settings.json'),
+      maxUploadBytes: 8,
+      runFile: async (filePath, opts) => {
+        runs.push({ filePath, trusted: opts?.trusted });
+        return { ok: true, file: path.basename(filePath), trusted: opts?.trusted === true };
+      },
+      log: () => {},
+    });
+
+    controller.updateSettings({ autoRun: true, trusted: true });
+    const execUpload = await controller.uploadFromRequest(virtDir + '/auto.exe', Readable.from([Buffer.from('x')]));
+    assert.equal(execUpload.run.ok, true);
+    assert.equal(execUpload.run.trusted, true);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].filePath, path.join(workDir, 'auto.exe'));
+    assert.equal(runs[0].trusted, true);
+
+    const textUpload = await controller.uploadFromRequest(virtDir + '/note.txt', Readable.from([Buffer.from('x')]));
+    assert.equal(textUpload.run, null);
+    assert.equal(runs.length, 1);
+
+    const keep = path.join(workDir, 'keep.txt');
+    await controller.uploadFromRequest(virtDir + '/keep.txt', Readable.from([Buffer.from('old')]));
+    await assert.rejects(
+      controller.uploadFromRequest(virtDir + '/keep.txt', Readable.from([Buffer.from('too-long-content')])),
+      /boyut sinirini asiyor/
+    );
+    assert.equal(fs.readFileSync(keep, 'utf8'), 'old');
+    assert.equal(fs.readdirSync(workDir).some((name) => name.includes('.uploading-')), false);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('FTP protocol: failed STOR keeps existing file and removes temp upload', { skip }, async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-ftp-stor-'));
+  const workDir = path.join(temp, 'work');
+  fs.mkdirSync(workDir);
+  const keep = path.join(workDir, 'keep.txt');
+  fs.writeFileSync(keep, 'old');
+  const virtDir = toVirtual(workDir);
+  const port = await getFreePort();
+  const server = createFtpServer({
+    host: '127.0.0.1',
+    port,
+    username: 'admin',
+    password: 'test-password',
+    maxUploadBytes: 8,
+    runFile: async () => ({ ok: true }),
+    log: () => {},
+  });
+  let sock;
+  let ftp;
+  try {
+    await server.start();
+    sock = net.connect(port, '127.0.0.1');
+    ftp = new MiniFtp(sock);
+    await once(sock, 'connect');
+    assert.match(await ftp.nextReply(), /^220/);
+    assert.match(await ftp.cmd('USER admin'), /^331/);
+    assert.match(await ftp.cmd('PASS test-password'), /^230/);
+    assert.match(await ftp.cmd('CWD ' + virtDir), /^250/);
+
+    const data = await openPassive(ftp);
+    assert.match(await ftp.cmd('STOR keep.txt'), /^150/);
+    data.end('this is too long');
+    assert.match(await ftp.nextReply(), /^426/);
+    data.destroy();
+    assert.equal(fs.readFileSync(keep, 'utf8'), 'old');
+    assert.equal(fs.readdirSync(workDir).some((name) => name.includes('.uploading-')), false);
+
+    await passiveStore(ftp, 'keep.txt', 'new');
+    assert.equal(fs.readFileSync(keep, 'utf8'), 'new');
+    await ftp.cmd('QUIT');
+  } finally {
+    try { sock?.destroy(); } catch {}
+    await server.stop();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 test('admin API: inaccessible folder returns error with requested path instead of root listing', { skip }, async () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-ftp-admin-'));
   const workDir = path.join(temp, 'work');
   fs.mkdirSync(workDir);
   const virtDir = toVirtual(workDir);
   const missing = virtDir + '/does-not-exist-' + Date.now();
-  const unusedRoot = path.join(temp, 'unused-ftp-root');
+  const runs = [];
   const ftp = createFtpServer({
-    root: unusedRoot,
     host: '127.0.0.1',
     port: 2121,
     username: 'admin',
     password: 'test-password',
-    runFile: async () => ({ ok: true }),
+    settingsFile: path.join(temp, 'ftp-settings.json'),
+    runFile: async (filePath, opts) => {
+      runs.push({ filePath, trusted: opts?.trusted });
+      return { ok: true, file: path.basename(filePath), trusted: opts?.trusted === true };
+    },
     log: () => {},
   });
   const configFile = path.join(temp, 'admin-config.json');
@@ -329,6 +449,65 @@ test('admin API: inaccessible folder returns error with requested path instead o
     assert.deepEqual(bad.entries, []);
     assert.ok(bad.accessError);
     assert.notEqual(bad.path, '/');
+
+    const jsonHeaders = { ...headers, 'Content-Type': 'application/json' };
+    const runPath = path.join(workDir, 'run-me.exe');
+    fs.writeFileSync(runPath, 'dummy');
+    const noPath = await fetch(base + '/api/ftp/run', { method: 'POST', headers: jsonHeaders, body: '{}' });
+    assert.equal(noPath.status, 400);
+    const runRes = await fetch(base + '/api/ftp/run', {
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify({ path: virtDir + '/run-me.exe' }),
+    });
+    assert.equal(runRes.status, 200);
+    const runData = await runRes.json();
+    assert.equal(runData.ok, true);
+    assert.equal(runData.path, virtDir + '/run-me.exe');
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].filePath, runPath);
+    assert.equal(runs[0].trusted, false);
+
+    const settingsRes = await fetch(base + '/api/ftp/settings', {
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify({ autoRun: true, trusted: true }),
+    });
+    assert.equal(settingsRes.status, 200);
+    const settingsData = await settingsRes.json();
+    assert.equal(settingsData.settings.autoRun, true);
+    assert.equal(settingsData.settings.trusted, true);
+
+    await fetch(base + '/api/ftp/run', {
+      method: 'POST', headers: jsonHeaders,
+      body: JSON.stringify({ path: virtDir + '/run-me.exe', trusted: false }),
+    });
+    assert.equal(runs[1].trusted, false);
+    await fetch(base + '/api/ftp/run', {
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify({ path: virtDir + '/run-me.exe' }),
+    });
+    assert.equal(runs[2].trusted, true);
+
+    const mkdirRes = await fetch(base + '/api/ftp/mkdir', {
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify({ path: virtDir + '/api-folder' }),
+    });
+    assert.equal(mkdirRes.status, 200);
+    assert.equal(fs.statSync(path.join(workDir, 'api-folder')).isDirectory(), true);
+    const renameRes = await fetch(base + '/api/ftp/rename', {
+      method: 'POST', headers: jsonHeaders,
+      body: JSON.stringify({ path: virtDir + '/api-folder', name: 'api-renamed' }),
+    });
+    assert.equal(renameRes.status, 200);
+    assert.equal(fs.existsSync(path.join(workDir, 'api-renamed')), true);
+
+    const uploadRes = await fetch(base + '/api/ftp/file?path=' + encodeURIComponent(virtDir + '/note.txt'), {
+      method: 'PUT', headers: { ...headers, 'Content-Type': 'application/octet-stream' }, body: 'file-content',
+    });
+    assert.equal(uploadRes.status, 200);
+    const uploadData = await uploadRes.json();
+    assert.equal(uploadData.entry.name, 'note.txt');
+    assert.equal(fs.readFileSync(path.join(workDir, 'note.txt'), 'utf8'), 'file-content');
+    const deleteRes = await fetch(base + '/api/ftp/file?path=' + encodeURIComponent(virtDir + '/note.txt'), {
+      method: 'DELETE', headers,
+    });
+    assert.equal(deleteRes.status, 200);
+    assert.equal(fs.existsSync(path.join(workDir, 'note.txt')), false);
   } finally {
     await admin.stop();
     fs.rmSync(temp, { recursive: true, force: true });

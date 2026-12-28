@@ -136,6 +136,7 @@ export const DEFAULT_TEXTS = {
     adminNoToken: 'Yonetim arayuzu baslatilmadi: adminToken bos (config.json icinde doldur).',
     adminError: 'Yonetim arayuzu baslatilamadi: {error}',
     adminConfigSaved: 'Ayarlar yonetim arayuzunden kaydedildi. Degisiklikler yeniden baslatinca gecerli olur.',
+    terminalRun: 'Terminal [{shell} / {mode}]: {command} -> {result}',
     adminChatCleared: 'Sohbet hafizasi yonetim arayuzunden silindi: {jid}',
     adminRestarting: 'Bot yonetim arayuzunden yeniden baslatiliyor...',
     adminRestartFailed: 'Bot yeniden baslatilamadi: {error}',
@@ -1072,6 +1073,17 @@ async function callLLM(messages, isOp = false, maxTokens = CONFIG.maxReplyTokens
   }
 }
 
+const PC_SCREENSHOT_TAG_RE = /<\s*pc_screenshot\b[^>]*\/\s*>|<\s*pc_screenshot\b[^>]*>\s*<\/\s*pc_screenshot\s*>|<\s*pc_screenshot\b[^>]*>/gi;
+
+function stripPcScreenshotTags(raw) {
+  let found = false;
+  const text = String(raw || '').replace(PC_SCREENSHOT_TAG_RE, () => {
+    found = true;
+    return '';
+  });
+  return { text, found };
+}
+
 function cleanAnswer(raw) {
   let answer = String(raw || '');
   // Dusunme blogu ve Gemma 4 kanal kalintilari.
@@ -1080,7 +1092,7 @@ function cleanAnswer(raw) {
   answer = answer.replace(/<\|channel>\w*\s*/gi, '');
   answer = answer.replace(/<\/?(?:think|turn|channel)\|?>/g, '').replace(/<\|(?:think|turn|channel)>/g, '');
   // Modelin metin olarak yazdigi arac etiketlerini cevaptan temizle.
-  answer = answer.replace(/<\s*pc_screenshot\b[^>]*\/?>/gi, '');
+  answer = stripPcScreenshotTags(answer).text;
   // Cevap "." ile baslarsa tetikleyiciyi tekrar calistirmasin.
   return answer.replace(/^[\s.]+/, '').trim();
 }
@@ -1088,14 +1100,9 @@ function cleanAnswer(raw) {
 // Bazi model cevaplari arac cagrisi yerine <pc_screenshot /> etiketini metin olarak yazar.
 // Bu etiketi gercek bir arac cagrisina cevir; etiketin kendisini cevaptan kaldir.
 export function extractInlinePcCalls(raw) {
-  let text = String(raw || '');
-  let screenshot = false;
-  text = text.replace(/<\s*pc_screenshot\b[^>]*\/\s*>|<\s*pc_screenshot\b[^>]*>\s*<\/\s*pc_screenshot\s*>|<\s*pc_screenshot\b[^>]*>/gi, () => {
-    screenshot = true;
-    return '';
-  });
-  text = text.replace(/[ \t]+\n/g, '\n').replace(/[ \t]{2,}/g, ' ').trim();
-  return { text, calls: screenshot ? [{ name: 'pc_screenshot', args: {} }] : [] };
+  const stripped = stripPcScreenshotTags(raw);
+  const text = stripped.text.replace(/[ \t]+\n/g, '\n').replace(/[ \t]{2,}/g, ' ').trim();
+  return { text, calls: stripped.found ? [{ name: 'pc_screenshot', args: {} }] : [] };
 }
 
 function normWords(text) {
@@ -1773,7 +1780,6 @@ export function startAdmin() {
   }
   const terminal = createTerminal();
   ftpHandle = createFtpServer({
-    root: path.join(ROOT, 'ftp'),
     host: String(CONFIG.ftpHost || '').trim() || '0.0.0.0',
     port: Number.isInteger(Number(CONFIG.ftpPort)) && Number(CONFIG.ftpPort) >= 1 && Number(CONFIG.ftpPort) <= 65535 ? Number(CONFIG.ftpPort) : 2121,
     username: 'admin',

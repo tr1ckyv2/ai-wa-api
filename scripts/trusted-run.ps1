@@ -5,8 +5,18 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+$script:startedService = $false
+function Stop-StartedTiService {
+  if (-not $script:startedService) { return }
+  $script:startedService = $false
+  try { Stop-Service -Name 'TrustedInstaller' -Force -ErrorAction SilentlyContinue } catch {}
+}
+function Write-ErrorJson([string]$Message) {
+  [ordered]@{ ok = $false; error = [string]$Message } | ConvertTo-Json -Compress
+}
+
 if (-not (Test-Path -LiteralPath $Wrapper)) {
-  Write-Output '{"ok":false,"error":"Wrapper bulunamadi."}'
+  Write-ErrorJson 'Wrapper bulunamadi.'
   exit 2
 }
 
@@ -16,12 +26,13 @@ try {
     if ($svc.Status -eq 'StopPending') { $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20)); $svc.Refresh() }
     if ($svc.Status -ne 'Running' -and $svc.Status -ne 'StartPending') {
       Start-Service -Name 'TrustedInstaller' -ErrorAction Stop
+      $script:startedService = $true
     }
     $svc.WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
   }
 } catch {
-  $msg = $_.Exception.Message.Replace('\', '\\').Replace('"', "'")
-  Write-Output ('{"ok":false,"error":"TrustedInstaller servisi baslatilamadi: ' + $msg + '"}')
+  Stop-StartedTiService
+  Write-ErrorJson ('TrustedInstaller servisi baslatilamadi: ' + $_.Exception.Message)
   exit 3
 }
 
@@ -32,7 +43,8 @@ for ($i = 0; $i -lt 30; $i++) {
   Start-Sleep -Milliseconds 500
 }
 if (-not $tiProc) {
-  Write-Output '{"ok":false,"error":"TrustedInstaller servis sureci bulunamadi."}'
+  Stop-StartedTiService
+  Write-ErrorJson 'TrustedInstaller servis sureci bulunamadi.'
   exit 4
 }
 
@@ -217,11 +229,11 @@ if ($timedOut -and $childPid -gt 0) {
   & taskkill.exe /PID $childPid /T /F *> $null
 }
 if ($errorText) {
-  $msg = [string]$errorText
-  $msg = $msg.Replace('\', '\\').Replace('"', '\"')
-  Write-Output ('{"ok":false,"error":"' + $msg + '"}')
+  Stop-StartedTiService
+  Write-ErrorJson ([string]$errorText)
   exit 5
 }
+Stop-StartedTiService
 $result = [ordered]@{
   ok = $true
   exitCode = $code

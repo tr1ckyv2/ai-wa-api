@@ -1,6 +1,6 @@
 // Small FTP server and file controller for the admin panel.
-// FTP root is limited to the project's ftp/ directory. Uploaded executables can be started
-// manually or automatically (when enabled) through the terminal helper.
+// Virtual root lists local drives; uploaded executables can be started manually
+// or automatically (when enabled) through the terminal helper.
 import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
@@ -18,15 +18,32 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(sha256(a), sha256(b));
 }
 
-function isInside(root, target) {
-  const base = path.resolve(root);
-  const full = path.resolve(target);
-  const prefix = base.endsWith(path.sep) ? base : base + path.sep;
-  return full.toLowerCase() === base.toLowerCase() || full.toLowerCase().startsWith(prefix.toLowerCase());
-}
-
 function isExecutable(name) {
   return EXEC_EXTS.has(path.extname(String(name || '')).toLowerCase());
+}
+
+function normalizeIp(value) {
+  let ip = String(value || '').toLowerCase();
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+  if (ip === '::1') ip = '127.0.0.1';
+  return ip;
+}
+
+function replaceFile(tmp, target) {
+  try {
+    fs.renameSync(tmp, target);
+  } catch (e) {
+    if (!fs.existsSync(target)) throw e;
+    const backup = target + '.backup-' + process.pid + '-' + Date.now();
+    fs.renameSync(target, backup);
+    try {
+      fs.renameSync(tmp, target);
+    } catch (err) {
+      try { fs.renameSync(backup, target); } catch {}
+      throw err;
+    }
+    try { fs.rmSync(backup, { force: true }); } catch {}
+  }
 }
 
 function formatSize(size) {
@@ -55,7 +72,6 @@ function escapeQuotes(value) {
 }
 
 export function createFtpServer({
-  root,
   host = '0.0.0.0',
   port = 2121,
   username = 'admin',
@@ -63,20 +79,15 @@ export function createFtpServer({
   settingsFile = '',
   runFile,
   log = () => {},
+  maxUploadBytes = MAX_UPLOAD_BYTES,
 }) {
-  const rootDir = path.resolve(root || path.join(process.cwd(), 'ftp'));
   const boundHost = String(host || '0.0.0.0').trim() || '0.0.0.0';
   const boundPort = Number.isInteger(Number(port)) && Number(port) >= 1 && Number(port) <= 65535 ? Number(port) : 2121;
+  const uploadLimit = Number.isFinite(Number(maxUploadBytes)) && Number(maxUploadBytes) > 0 ? Math.floor(Number(maxUploadBytes)) : MAX_UPLOAD_BYTES;
   const ftpUser = String(username || 'admin');
   const ftpPass = String(password || '');
   const state = { server: null, running: false, error: '' };
   let settings = { autoRun: false, trusted: false };
-
-  try {
-    fs.mkdirSync(rootDir, { recursive: true });
-  } catch (e) {
-    state.error = 'FTP klasoru olusturulamadi: ' + (e?.message || e);
-  }
 
   if (settingsFile && fs.existsSync(settingsFile)) {
     try {
@@ -277,15 +288,16 @@ export function createFtpServer({
     return settings;
   }
 
-  async function run(relPath, trustedOverride) {
+  async function run(relPath, trustedOverride, baseVirtual = '/') {
     if (typeof runFile !== 'function') throw new Error('Dosya calistirma kullanilamiyor.');
-    const target = resolveVirtual('/', relPath || '');
+    const target = resolveVirtual(baseVirtual, relPath || '');
     if (target.root) throw new Error('Once bir dosya secin.');
     if (!fs.existsSync(target.absolute)) throw new Error('Dosya bulunamadi.');
     const st = fs.statSync(target.absolute);
     if (!st.isFile()) throw new Error('Hedef bir dosya degil.');
     if (!isExecutable(target.absolute)) throw new Error('Bu dosya turu calistirilamaz.');
     const useTrusted = typeof trustedOverride === 'boolean' ? trustedOverride : settings.trusted;
+    log('Dosya calistirma:', target.virtual, useTrusted ? '(TrustedInstaller)' : '(Administrator)');
     const result = await runFile(target.absolute, {
       trusted: useTrusted,
       detached: true,
@@ -373,6 +385,7 @@ export function createFtpServer({
   async function uploadFromRequest(relPath, req) {
     const target = resolveVirtual('/', relPath || '');
     if (target.root || isDriveRoot(target) || !target.absolute) throw new Error('Dosya adi gerekli.');
+    validateEntryName(path.basename(target.absolute));
     try {
       if (fs.existsSync(target.absolute) && fs.statSync(target.absolute).isDirectory()) {
         throw new Error('Ayni adla bir klasor var.');
@@ -391,14 +404,15 @@ export function createFtpServer({
       const fail = (err) => {
         if (done) return;
         done = true;
+        try { req.unpipe(ws); } catch {}
         try { ws.destroy(); } catch {}
         try { fs.rmSync(tmp, { force: true }); } catch {}
         reject(err);
       };
       req.on('data', (chunk) => {
         size += chunk.length;
-        if (size > MAX_UPLOAD_BYTES) {
-          const err = new Error('Dosya 1 GB sinirini asiyor.');
+        if (size > uploadLimit) {
+          const err = new Error('Dosya boyut sinirini asiyor.');
           err.status = 413;
           fail(err);
         }
@@ -410,8 +424,7 @@ export function createFtpServer({
         if (done) return;
         done = true;
         try {
-          if (fs.existsSync(target.absolute)) fs.rmSync(target.absolute, { force: true });
-          fs.renameSync(tmp, target.absolute);
+          replaceFile(tmp, target.absolute);
           resolve();
         } catch (e) {
           try { fs.rmSync(tmp, { force: true }); } catch {}
@@ -472,7 +485,15 @@ export function createFtpServer({
     };
     const acceptData = () => {
       const srv = net.createServer();
+      const expectedPeer = normalizeIp(sock.remoteAddress);
+      let local = normalizeIp(sock.localAddress);
+      if (!local) local = normalizeIp(boundHost);
+      const bindAddress = net.isIP(local) ? local : '127.0.0.1';
       srv.on('connection', (ds) => {
+        if (normalizeIp(ds.remoteAddress) !== expectedPeer) {
+          ds.destroy();
+          return;
+        }
         if (dataServer === srv) {
           try { srv.close(); } catch {}
           dataServer = null;
@@ -490,7 +511,7 @@ export function createFtpServer({
       srv.on('error', () => {});
       return new Promise((resolve, reject) => {
         srv.once('error', (e) => reject(e));
-        srv.listen(0, '0.0.0.0', () => resolve(srv));
+        srv.listen(0, bindAddress, () => resolve(srv));
       });
     };
     const waitData = (timeoutMs = 15000) => new Promise((resolve, reject) => {
@@ -611,8 +632,14 @@ export function createFtpServer({
 
     async function storeFile(arg) {
       let target;
-      try { target = resolveVirtual(cwdVirtual, arg); } catch (e) { reply('550 ' + e.message); return; }
-      if (target.root || isDriveRoot(target)) { reply('550 Once bir disk ve dosya adi secin.'); return; }
+      try {
+        target = resolveVirtual(cwdVirtual, arg);
+        if (target.root || isDriveRoot(target)) { reply('550 Once bir disk ve dosya adi secin.'); return; }
+        validateEntryName(path.basename(target.absolute));
+      } catch (e) {
+        reply('550 ' + e.message);
+        return;
+      }
       try {
         if (fs.existsSync(target.absolute) && fs.statSync(target.absolute).isDirectory()) {
           reply('550 Ayni adla bir klasor var.');
@@ -627,18 +654,46 @@ export function createFtpServer({
         return;
       }
       reply('150 Opening data connection.');
+      const tmp = target.absolute + '.uploading-' + process.pid + '-' + Date.now();
+      let activeWrite = null;
       try {
         const ds = await waitData();
         await new Promise((resolve, reject) => {
-          const ws = fs.createWriteStream(target.absolute);
+          const ws = fs.createWriteStream(tmp);
+          activeWrite = ws;
+          let done = false;
           let size = 0;
+          const fail = (err) => {
+            if (done) return;
+            done = true;
+            try { ds.destroy(); } catch {}
+            try { ws.destroy(); } catch {}
+            try { fs.rmSync(tmp, { force: true }); } catch {}
+            reject(err);
+          };
           ds.on('data', (chunk) => {
             size += chunk.length;
-            if (size > MAX_UPLOAD_BYTES) reject(new Error('Dosya 1 GB sinirini asiyor.'));
+            if (size > uploadLimit) {
+              const err = new Error('Dosya boyut sinirini asiyor.');
+              err.status = 413;
+              fail(err);
+            }
           });
-          ds.on('error', reject);
-          ws.on('error', reject);
-          ws.on('finish', () => resolve(size));
+          ds.on('error', fail);
+          ds.on('aborted', () => fail(new Error('Yukleme kesildi.')));
+          ds.on('close', () => { if (!ds.readableEnded) fail(new Error('Yukleme kesildi.')); });
+          ws.on('error', fail);
+          ws.on('finish', () => {
+            if (done) return;
+            done = true;
+            try {
+              replaceFile(tmp, target.absolute);
+              resolve(size);
+            } catch (e) {
+              try { fs.rmSync(tmp, { force: true }); } catch {}
+              reject(e);
+            }
+          });
           ds.pipe(ws);
         });
         let autoNote = '';
@@ -652,6 +707,8 @@ export function createFtpServer({
         }
         reply('226 Transfer complete.' + autoNote);
       } catch (e) {
+        try { activeWrite?.destroy(); } catch {}
+        try { fs.rmSync(tmp, { force: true }); } catch {}
         reply('426 ' + (e?.message || 'Yukleme basarisiz.'));
       } finally {
         closeData();
@@ -769,6 +826,7 @@ export function createFtpServer({
         } else if (cmd === 'MKD' || cmd === 'XMKD') {
           const target = resolveVirtual(cwdVirtual, arg);
           if (target.root || isDriveRoot(target)) { reply('550 Cannot create folder here.'); return; }
+          validateEntryName(path.basename(target.absolute));
           if (fs.existsSync(target.absolute)) { reply('550 Already exists.'); return; }
           fs.mkdirSync(target.absolute);
           reply(`257 "${escapeQuotes(target.virtual)}" created.`);
@@ -788,6 +846,7 @@ export function createFtpServer({
           if (!renameFrom) { reply('503 RNFR first.'); return; }
           const target = resolveVirtual(cwdVirtual, arg);
           if (target.root || isDriveRoot(target)) { reply('550 Invalid target.'); return; }
+          validateEntryName(path.basename(target.absolute));
           if (fs.existsSync(target.absolute)) { reply('550 Target exists.'); return; }
           fs.renameSync(renameFrom, target.absolute);
           renameFrom = '';
@@ -800,7 +859,7 @@ export function createFtpServer({
               fileArg = fileArg.slice(1, -1);
             }
             try {
-              const result = await run(fileArg, settings.trusted);
+              const result = await run(fileArg, settings.trusted, cwdVirtual);
               reply(`200 Started: ${taskName(result)}`);
             } catch (e) {
               reply(`550 Exec failed: ${String(e?.message || e).replace(/\r|\n/g, ' ')}`);
@@ -851,7 +910,6 @@ export function createFtpServer({
       state.error = 'FTP sifresi bos (adminToken gerekli).';
       return Promise.reject(new Error(state.error));
     }
-    if (state.error && !fs.existsSync(rootDir)) return Promise.reject(new Error(state.error));
     return new Promise((resolve, reject) => {
       const server = net.createServer((sock) => {
         handleClient(sock).catch((e) => log('FTP istemci hatasi:', e?.message || e));

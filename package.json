@@ -9,7 +9,7 @@
     "optimize": "node scripts/optimize.mjs",
     "bench:memory": "node scripts/bench-memory.mjs",
     "doctor": "node doctor.js",
-    "test": "node --test test/smoke.test.mjs test/optimize.test.mjs test/web.test.mjs test/memory.test.mjs test/features.test.mjs test/ftp-drive.test.mjs",
+    "test": "node --test test/smoke.test.mjs test/optimize.test.mjs test/web.test.mjs test/memory.test.mjs test/features.test.mjs test/ftp-drive.test.mjs test/terminal.test.mjs",
     "docs:check": "node scripts/check-docs.mjs",
     "setup:semantic": "node scripts/setup-semantic.mjs",
     "restore": "node scripts/restore.mjs"

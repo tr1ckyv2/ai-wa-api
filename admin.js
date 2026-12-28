@@ -616,7 +616,7 @@ const PAGE = `<!doctype html>
   var ftpTreeExpanded = { '/': true };
   var ftpContextTarget = null;
   try {
-    termTrusted = localStorage.getItem('adminTermTrusted') === '1';
+    localStorage.removeItem('adminTermTrusted');
     termShell = localStorage.getItem('adminTermShell') === 'cmd' ? 'cmd' : 'powershell';
   } catch (e) {}
 
@@ -772,6 +772,7 @@ const PAGE = `<!doctype html>
       terminalExit: 'exit code {code}',
       terminalTimeout: 'timed out',
       terminalFailed: 'Command failed: {error}',
+      terminalTrustedConfirm: 'Run this command with TrustedInstaller privileges? A wrong command can damage Windows.',
       ftpTitle: 'FTP File Explorer',
       ftpHint: 'FTP root shows all local drives. Browsing and FTP have full read/write access to every drive with the bot account (Administrator). FTP is plain text and gives full file access; use it on a trusted local network only.',
       ftpRefresh: 'Refresh',
@@ -989,6 +990,7 @@ const PAGE = `<!doctype html>
       terminalExit: 'çıkış kodu {code}',
       terminalTimeout: 'zaman aşımı',
       terminalFailed: 'Komut başarısız: {error}',
+      terminalTrustedConfirm: 'Bu komutu TrustedInstaller yetkisiyle çalıştırmak istediğine emin misin? Yanlış komut Windows’a zarar verebilir.',
       ftpTitle: 'FTP Dosya Gezgini',
       ftpHint: 'FTP kökü bilgisayardaki tüm diskleri gösterir. Gezgin ve FTP, bot hesabının (Administrator) yetkileriyle tüm disklere tam okuma/yazma erişimi verir. FTP şifresizdir ve tüm dosyalara erişim sağlar; yalnızca güvendiğin yerel ağda kullan.',
       ftpRefresh: 'Yenile',
@@ -1542,6 +1544,7 @@ const PAGE = `<!doctype html>
     var input = $('term-input');
     var command = input.value;
     if (!command.trim()) return;
+    if (termTrusted && !window.confirm(t('terminalTrustedConfirm'))) return;
     termBusy = true;
     $('term-run').disabled = true;
     $('term-note').textContent = t('working');
@@ -2192,7 +2195,6 @@ const PAGE = `<!doctype html>
   });
   $('term-trusted').addEventListener('change', function () {
     termTrusted = $('term-trusted').checked;
-    try { localStorage.setItem('adminTermTrusted', termTrusted ? '1' : '0'); } catch (e) {}
   });
   $('term-clear').addEventListener('click', function () { $('term-output').textContent = ''; });
   $('term-run').addEventListener('click', function () { runTerminalCommand(); });
@@ -2424,6 +2426,15 @@ export function startAdminServer({
           return;
         }
         const result = await terminal.run(input);
+        const commandSummary = String(input.command ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+        onLog('logs.terminalRun', {
+          shell: input.shell === 'cmd' ? 'CMD' : 'PowerShell',
+          mode: result.trusted ? 'TrustedInstaller' : 'Administrator',
+          command: commandSummary,
+          result: result.ok
+            ? `cikis ${result.exitCode}${result.timedOut ? ' (zaman asimi)' : ''}`
+            : `hata: ${String(result.error || 'bilinmiyor').slice(0, 200)}`,
+        });
         sendJson(res, result.ok ? 200 : 400, result);
         return;
       }

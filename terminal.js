@@ -16,6 +16,11 @@ const TI_SID = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464';
 const MAX_OUTPUT = 200000;
 const MAX_COMMAND = 20000;
 const EXEC_EXTS = new Set(['.exe', '.com', '.bat', '.cmd', '.ps1', '.msi']);
+const VERIFY_SCRIPT =
+  `$sid=[System.Security.Principal.SecurityIdentifier]'${TI_SID}'\n` +
+  `$id=[System.Security.Principal.WindowsIdentity]::GetCurrent()\n` +
+  `$ok=($id.User -eq $sid) -or ([System.Security.Principal.WindowsPrincipal]$id).IsInRole($sid)\n` +
+  `if (-not $ok) { exit 1 }\n`;
 
 function truncate(text, max = MAX_OUTPUT) {
   const s = String(text || '');
@@ -88,6 +93,36 @@ function runProcess(file, args, { cwd, timeoutMs, env } = {}) {
   });
 }
 
+function writeVerifyScript(dir) {
+  const verifyPath = path.join(dir, 'verify.ps1');
+  fs.writeFileSync(verifyPath, VERIFY_SCRIPT, 'utf8');
+  return verifyPath;
+}
+
+async function invokeTrustedHelper(trustedScript, dir, wrapperPath, timeoutSeconds, helperTimeoutMs) {
+  const helper = await runProcess(
+    PS_EXE,
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', trustedScript, '-Wrapper', wrapperPath, '-TimeoutSeconds', String(timeoutSeconds)],
+    { cwd: dir, timeoutMs: helperTimeoutMs }
+  );
+  if (helper.error) return { error: helper.error };
+  let info = null;
+  for (const line of String(helper.out || '').split(/\r?\n/).reverse()) {
+    const s = line.trim();
+    if (!s) continue;
+    if (s.startsWith('{')) {
+      try { info = JSON.parse(s); } catch {}
+      break;
+    }
+  }
+  if (!info) {
+    const detail = (helper.err || helper.out || '').trim();
+    return { error: detail || 'TrustedInstaller yardimcisi yanit vermedi.' };
+  }
+  if (!info.ok) return { error: info.error || 'TrustedInstaller baslatilamadi.' };
+  return { info, helper };
+}
+
 function startLineFor(filePath, args, cwd) {
   const ext = path.extname(filePath).toLowerCase();
   const tail = args ? ` ${args}` : '';
@@ -128,19 +163,11 @@ export function createTerminal({ trustedScript = DEFAULT_TRUSTED_SCRIPT } = {}) 
   async function runTrusted(command, shell, timeoutSeconds) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-ti-'));
     try {
-      const verifyPath = path.join(dir, 'verify.ps1');
+      const verifyPath = writeVerifyScript(dir);
       const bodyPath = path.join(dir, shell === 'cmd' ? 'body.cmd' : 'body.ps1');
       const wrapperPath = path.join(dir, 'run.cmd');
       const outPath = path.join(dir, 'out.txt');
       const errPath = path.join(dir, 'err.txt');
-      fs.writeFileSync(
-        verifyPath,
-        `$sid=[System.Security.Principal.SecurityIdentifier]'${TI_SID}'\n` +
-          `$id=[System.Security.Principal.WindowsIdentity]::GetCurrent()\n` +
-          `$ok=($id.User -eq $sid) -or ([System.Security.Principal.WindowsPrincipal]$id).IsInRole($sid)\n` +
-          `if (-not $ok) { exit 1 }\n`,
-        'utf8'
-      );
       let invoke;
       if (shell === 'cmd') {
         fs.writeFileSync(bodyPath, `${command}\r\n`, 'utf8');
@@ -168,26 +195,9 @@ export function createTerminal({ trustedScript = DEFAULT_TRUSTED_SCRIPT } = {}) 
         '',
       ].join('\r\n');
       fs.writeFileSync(wrapperPath, wrapper, 'utf8');
-      const helper = await runProcess(
-        PS_EXE,
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', trustedScript, '-Wrapper', wrapperPath, '-TimeoutSeconds', String(timeoutSeconds)],
-        { cwd: dir, timeoutMs: (timeoutSeconds + 25) * 1000 }
-      );
-      if (helper.error) return { error: helper.error };
-      let info = null;
-      for (const line of String(helper.out || '').split(/\r?\n/).reverse()) {
-        const s = line.trim();
-        if (!s) continue;
-        if (s.startsWith('{')) {
-          try { info = JSON.parse(s); } catch {}
-          break;
-        }
-      }
-      if (!info) {
-        const detail = (helper.err || helper.out || '').trim();
-        return { error: detail || 'TrustedInstaller yardimcisi yanit vermedi.' };
-      }
-      if (!info.ok) return { error: info.error || 'TrustedInstaller baslatilamadi.' };
+      const trustedResult = await invokeTrustedHelper(trustedScript, dir, wrapperPath, timeoutSeconds, (timeoutSeconds + 25) * 1000);
+      if (trustedResult.error) return { error: trustedResult.error };
+      const { info, helper } = trustedResult;
       let out = '';
       let err = '';
       try { out = fs.readFileSync(outPath, 'utf8'); } catch {}
@@ -275,7 +285,7 @@ export function createTerminal({ trustedScript = DEFAULT_TRUSTED_SCRIPT } = {}) 
     }
   }
 
-  async function runFile(filePath, { trusted = false, args = '', cwd: runCwd, detached = true } = {}) {
+  async function runFile(filePath, { trusted = false, args = '', cwd: runCwd } = {}) {
     if (process.platform !== 'win32') throw new Error('Bu ozellik yalnizca Windows bilgisayarda calisir.');
     const fullPath = path.resolve(String(filePath || ''));
     let st;
@@ -318,16 +328,8 @@ export function createTerminal({ trustedScript = DEFAULT_TRUSTED_SCRIPT } = {}) 
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-ti-'));
     try {
-      const verifyPath = path.join(dir, 'verify.ps1');
+      const verifyPath = writeVerifyScript(dir);
       const wrapperPath = path.join(dir, 'run.cmd');
-      fs.writeFileSync(
-        verifyPath,
-        `$sid=[System.Security.Principal.SecurityIdentifier]'${TI_SID}'\n` +
-          `$id=[System.Security.Principal.WindowsIdentity]::GetCurrent()\n` +
-          `$ok=($id.User -eq $sid) -or ([System.Security.Principal.WindowsPrincipal]$id).IsInRole($sid)\n` +
-          `if (-not $ok) { exit 1 }\n`,
-        'utf8'
-      );
       const wrapper = [
         '@echo off',
         'chcp 65001 >nul',
@@ -338,22 +340,9 @@ export function createTerminal({ trustedScript = DEFAULT_TRUSTED_SCRIPT } = {}) 
         '',
       ].join('\r\n');
       fs.writeFileSync(wrapperPath, wrapper, 'utf8');
-      const helper = await runProcess(
-        PS_EXE,
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', trustedScript, '-Wrapper', wrapperPath, '-TimeoutSeconds', '30'],
-        { cwd: dir, timeoutMs: 55000 }
-      );
-      if (helper.error) throw new Error(helper.error);
-      let info = null;
-      for (const line of String(helper.out || '').split(/\r?\n/).reverse()) {
-        const s = line.trim();
-        if (!s) continue;
-        if (s.startsWith('{')) {
-          try { info = JSON.parse(s); } catch {}
-          break;
-        }
-      }
-      if (!info || !info.ok) throw new Error(info?.error || (helper.err || helper.out || 'TrustedInstaller calistirilamadi.').trim());
+      const trustedResult = await invokeTrustedHelper(trustedScript, dir, wrapperPath, 30, 55000);
+      if (trustedResult.error) throw new Error(trustedResult.error);
+      const { info } = trustedResult;
       if (info.exitCode !== 0) throw new Error(`TrustedInstaller calisma kodu: ${info.exitCode}`);
       return { ok: true, trusted: true, detached: true, file: path.basename(fullPath) };
     } finally {
@@ -365,6 +354,5 @@ export function createTerminal({ trustedScript = DEFAULT_TRUSTED_SCRIPT } = {}) 
     run,
     runFile,
     status: () => ({ cwd, platform: process.platform }),
-    cwd: () => cwd,
   };
 }
