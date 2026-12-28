@@ -132,6 +132,9 @@ function startLineFor(filePath, args, cwd) {
   if (ext === '.msi') {
     return `start "" /D ${batchQuote(cwd)} msiexec.exe /i ${batchQuote(filePath)}${tail}`;
   }
+  if (ext === '.cmd' || ext === '.bat') {
+    return `start "" /D ${batchQuote(cwd)} ${batchQuote(CMD_EXE)} /d /c ${batchQuote(filePath)}${tail}`;
+  }
   return `start "" /D ${batchQuote(cwd)} ${batchQuote(filePath)}${tail}`;
 }
 
