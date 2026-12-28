@@ -306,7 +306,10 @@ const PAGE = `<!doctype html>
     #login { margin:6vh auto; }
   }
   .hidden { display: none !important; }
-  #ftp-note { min-height: 1.2em; }
+  .term-console { min-height: 280px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #term-input { flex: 1 1 320px; width: auto; }
+  .row label.check { display: inline-flex; gap: 6px; align-items: center; }
+  #ftp-note, #term-note { min-height: 1.2em; }
   .ftp-heading { margin-bottom: 10px; }
   .ftp-head-actions { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
   .ftp-window { border:1px solid #cbd5e1; border-radius:8px; overflow:hidden; background:#fff; box-shadow:0 2px 8px rgba(15,23,42,.08); }
@@ -405,6 +408,7 @@ const PAGE = `<!doctype html>
       <button type="button" data-tab="models" data-i18n="models">Models</button>
       <button type="button" data-tab="backups" data-i18n="backups">Backups</button>
       <button type="button" data-tab="logs" data-i18n="tabLogs">Logs</button>
+      <button type="button" data-tab="terminal" data-i18n="tabTerminal">Terminal</button>
       <button type="button" data-tab="ftp" data-i18n="tabFtp">FTP</button>
       <button type="button" data-tab="settings" data-i18n="tabSettings">Settings</button>
     </nav>
@@ -503,6 +507,26 @@ const PAGE = `<!doctype html>
       <pre id="logs-output"></pre>
     </div>
 
+    <div id="view-terminal" class="hidden">
+      <h2 data-i18n="terminalTitle">Terminal</h2>
+      <p class="notice muted" data-i18n="terminalHint"></p>
+      <div class="row">
+        <select id="term-shell" aria-label="Shell">
+          <option value="powershell">PowerShell</option>
+          <option value="cmd">CMD</option>
+        </select>
+        <label class="check"><input type="checkbox" id="term-trusted"> <span data-i18n="terminalTrusted"></span></label>
+        <span class="muted" id="term-cwd"></span>
+        <button type="button" id="term-clear" data-i18n="terminalClear"></button>
+      </div>
+      <pre id="term-output" class="term-console"></pre>
+      <div class="row">
+        <input type="text" id="term-input" autocomplete="off" spellcheck="false" data-i18n-placeholder="terminalPlaceholder">
+        <button type="button" id="term-run" class="primary" data-i18n="terminalRun"></button>
+      </div>
+      <p id="term-note" class="muted"></p>
+    </div>
+
     <div id="view-ftp" class="hidden">
       <div class="spread ftp-heading">
         <h2 data-i18n="ftpTitle">FTP</h2>
@@ -579,6 +603,9 @@ const PAGE = `<!doctype html>
   var chatsNoteState = null;
   var settingsMsgState = null;
   var NL = String.fromCharCode(10);
+  var termBusy = false;
+  var termTrusted = false;
+  var termShell = 'powershell';
   var ftpPath = '/';
   var ftpEntries = [];
   var ftpSelectedPath = '';
@@ -588,6 +615,10 @@ const PAGE = `<!doctype html>
   var ftpTreeChildren = {};
   var ftpTreeExpanded = { '/': true };
   var ftpContextTarget = null;
+  try {
+    termTrusted = localStorage.getItem('adminTermTrusted') === '1';
+    termShell = localStorage.getItem('adminTermShell') === 'cmd' ? 'cmd' : 'powershell';
+  } catch (e) {}
 
   var STRINGS = {
     en: {
@@ -730,7 +761,17 @@ const PAGE = `<!doctype html>
       clearConfirmNote: 'Click "Confirm delete" again to delete the memory and archive of {jid}.',
       cleared: 'Memory and archive deleted for {jid}.',
       couldNotClear: 'Could not clear: {error}',
+      tabTerminal: 'Terminal',
       tabFtp: 'FTP',
+      terminalTitle: 'Terminal',
+      terminalHint: 'Commands run on this computer. TrustedInstaller can change protected Windows files; a wrong command can damage the system.',
+      terminalTrusted: 'Run as TrustedInstaller',
+      terminalClear: 'Clear',
+      terminalPlaceholder: 'Command (PowerShell or CMD)',
+      terminalRun: 'Run',
+      terminalExit: 'exit code {code}',
+      terminalTimeout: 'timed out',
+      terminalFailed: 'Command failed: {error}',
       ftpTitle: 'FTP File Explorer',
       ftpHint: 'FTP root shows all local drives. Browsing and FTP have full read/write access to every drive with the bot account (Administrator). FTP is plain text and gives full file access; use it on a trusted local network only.',
       ftpRefresh: 'Refresh',
@@ -937,7 +978,17 @@ const PAGE = `<!doctype html>
       clearConfirmNote: '{jid} sohbetinin hafızasını ve arşivini silmek için "Silmeyi onayla" düğmesine tekrar bas.',
       cleared: '{jid} için hafıza ve arşiv silindi.',
       couldNotClear: 'Silinemedi: {error}',
+      tabTerminal: 'Terminal',
       tabFtp: 'FTP',
+      terminalTitle: 'Terminal',
+      terminalHint: 'Komutlar bu bilgisayarda çalışır. TrustedInstaller korumalı Windows dosyalarını değiştirebilir; yanlış komut sisteme zarar verebilir.',
+      terminalTrusted: 'TrustedInstaller yetkisiyle çalıştır',
+      terminalClear: 'Temizle',
+      terminalPlaceholder: 'Komut (PowerShell veya CMD)',
+      terminalRun: 'Çalıştır',
+      terminalExit: 'çıkış kodu {code}',
+      terminalTimeout: 'zaman aşımı',
+      terminalFailed: 'Komut başarısız: {error}',
       ftpTitle: 'FTP Dosya Gezgini',
       ftpHint: 'FTP kökü bilgisayardaki tüm diskleri gösterir. Gezgin ve FTP, bot hesabının (Administrator) yetkileriyle tüm disklere tam okuma/yazma erişimi verir. FTP şifresizdir ve tüm dosyalara erişim sağlar; yalnızca güvendiğin yerel ağda kullan.',
       ftpRefresh: 'Yenile',
@@ -1469,6 +1520,52 @@ const PAGE = `<!doctype html>
     }
   }
 
+  function termOutput(text) {
+    var el = $('term-output');
+    el.textContent += text;
+    el.scrollTop = el.scrollHeight;
+  }
+
+  async function openTerminal() {
+    $('term-shell').value = termShell;
+    $('term-trusted').checked = termTrusted;
+    try {
+      var data = await api('/api/terminal/status');
+      $('term-cwd').textContent = data.cwd || '';
+    } catch (e) {
+      $('term-cwd').textContent = formatError(errorInfo(e));
+    }
+  }
+
+  async function runTerminalCommand() {
+    if (termBusy) return;
+    var input = $('term-input');
+    var command = input.value;
+    if (!command.trim()) return;
+    termBusy = true;
+    $('term-run').disabled = true;
+    $('term-note').textContent = t('working');
+    termOutput('> ' + command + NL);
+    try {
+      var data = await api('/api/terminal/run', {
+        method: 'POST',
+        body: JSON.stringify({ command: command, shell: termShell, trusted: termTrusted, timeoutSeconds: 120 })
+      });
+      if (data.output) termOutput(data.output + (data.output.slice(-1) === NL ? '' : NL));
+      var state = data.timedOut ? t('terminalTimeout') : t('terminalExit', { code: data.exitCode });
+      termOutput('[' + state + ' · ' + ((data.durationMs || 0) / 1000).toFixed(1) + ' s · ' + (data.trusted ? 'TrustedInstaller' : 'Administrator') + ']' + NL + NL);
+      if (data.cwd) $('term-cwd').textContent = data.cwd;
+      input.value = '';
+    } catch (e) {
+      termOutput(t('terminalFailed', { error: formatError(errorInfo(e)) }) + NL + NL);
+    } finally {
+      termBusy = false;
+      $('term-run').disabled = false;
+      $('term-note').textContent = '';
+      input.focus();
+    }
+  }
+
   function setFtpNote(key, vars, error) {
     var note = $('ftp-note');
     note.textContent = error ? t('ftpError', { error: formatError(errorInfo(error)) }) : (key ? t(key, vars || {}) : '');
@@ -1988,11 +2085,12 @@ const PAGE = `<!doctype html>
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (btn) {
       btn.classList.toggle('active', btn.getAttribute('data-tab') === name);
     });
-    ['status', 'chats', 'models', 'memory', 'backups', 'logs', 'ftp', 'settings'].forEach(function (view) {
+    ['status', 'chats', 'models', 'memory', 'backups', 'logs', 'terminal', 'ftp', 'settings'].forEach(function (view) {
       $('view-' + view).classList.toggle('hidden', view !== name);
     });
     if (name === 'memory') openMemory();
     else if (name === 'models') refreshModels();
+    else if (name === 'terminal') openTerminal();
     else if (name === 'ftp') openFtp();
     else if (name === 'settings') {
       loadSettings().catch(function (e) {
@@ -2088,6 +2186,22 @@ const PAGE = `<!doctype html>
     }
   });
   $('logs-refresh').addEventListener('click', function () { refreshLogs().catch(function () {}); });
+  $('term-shell').addEventListener('change', function () {
+    termShell = $('term-shell').value === 'cmd' ? 'cmd' : 'powershell';
+    try { localStorage.setItem('adminTermShell', termShell); } catch (e) {}
+  });
+  $('term-trusted').addEventListener('change', function () {
+    termTrusted = $('term-trusted').checked;
+    try { localStorage.setItem('adminTermTrusted', termTrusted ? '1' : '0'); } catch (e) {}
+  });
+  $('term-clear').addEventListener('click', function () { $('term-output').textContent = ''; });
+  $('term-run').addEventListener('click', function () { runTerminalCommand(); });
+  $('term-input').addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      runTerminalCommand();
+    }
+  });
   $('ftp-refresh').addEventListener('click', function () { refreshFtp(); });
   $('ftp-back').addEventListener('click', function () { ftpGoBack(); });
   $('ftp-forward').addEventListener('click', function () { ftpGoForward(); });
@@ -2236,6 +2350,7 @@ export function startAdminServer({
   semanticSearch,
   backups,
   restartBot,
+  terminal,
   ftp,
   onLog = () => {},
 } = {}) {
@@ -2282,6 +2397,34 @@ export function startAdminServer({
 
       if (url.pathname === '/api/status' && req.method === 'GET') {
         sendJson(res, 200, { ok: true, status: getStatus() || {} });
+        return;
+      }
+      if (url.pathname === '/api/terminal/status' && req.method === 'GET') {
+        if (!terminal) {
+          sendJson(res, 501, { ok: false, error: 'Terminal kullanilamiyor.' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, ...terminal.status() });
+        return;
+      }
+      if (url.pathname === '/api/terminal/run' && req.method === 'POST') {
+        if (!terminal) {
+          sendJson(res, 501, { ok: false, error: 'Terminal kullanilamiyor.' });
+          return;
+        }
+        let input;
+        try {
+          input = JSON.parse(await readBody(req));
+        } catch {
+          sendJson(res, 400, { ok: false, error: 'Gecersiz istek.' });
+          return;
+        }
+        if (!input || typeof input !== 'object' || Array.isArray(input)) {
+          sendJson(res, 400, { ok: false, error: 'Gecersiz istek.' });
+          return;
+        }
+        const result = await terminal.run(input);
+        sendJson(res, result.ok ? 200 : 400, result);
         return;
       }
       if (url.pathname === '/api/ftp/status' && req.method === 'GET') {

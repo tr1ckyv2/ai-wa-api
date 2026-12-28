@@ -14,6 +14,7 @@ import { SemanticMemory, combineRecall } from './semantic.js';
 import { completion, summarize, systemMetrics } from './performance.js';
 import { MemoryStore } from './memory-store.js';
 import { ModelProfiles, cacheTag, modelError } from './models.js';
+import { createTerminal } from './terminal.js';
 import { createFtpServer } from './ftp.js';
 
 // Dusunme modu her istekte kapali gonderilir (model Gemma 4).
@@ -1737,6 +1738,7 @@ export function startAdmin() {
     log(T('logs.adminNoToken'));
     return null;
   }
+  const terminal = createTerminal();
   ftpHandle = createFtpServer({
     root: path.join(ROOT, 'ftp'),
     host: String(CONFIG.ftpHost || '').trim() || '0.0.0.0',
@@ -1744,6 +1746,7 @@ export function startAdmin() {
     username: 'admin',
     password: ADMIN_TOKEN,
     settingsFile: path.join(ROOT, 'ftp-settings.json'),
+    runFile: (filePath, opts) => terminal.runFile(filePath, opts),
     log: (...parts) => log('[ftp]', ...parts),
   });
   adminHandle = startAdminServer({
@@ -1762,6 +1765,7 @@ export function startAdmin() {
     clearChat: clearChatFromAdmin,
     restartBot,
     onLog: (key, vars) => log(T(key, vars)),
+    terminal,
     ftp: ftpHandle,
   });
   return adminHandle;
