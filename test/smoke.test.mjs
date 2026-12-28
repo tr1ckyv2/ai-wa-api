@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { cacheTag } from '../models.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -377,6 +378,31 @@ test('smoke tests with a fake LLM', async (t) => {
       await sleep(150);
       assert.equal(saves.length, 3, 'cleared slots must not be recreated by a timer');
       assert.ok(!bot.store.chat(jid));
+    });
+
+    await t.test('startup slot cleanup removes legacy, other-model and stale slot files', async () => {
+      fs.writeFileSync(configFile, JSON.stringify({ ...baseConfig, slotIdleMs: 100 }));
+      const bot = await importIndex('prune');
+      const slotsDir = path.join(tmpDir, 'slots');
+      const tag = cacheTag({ id: 'default', serverUrl: baseConfig.serverUrl, model: baseConfig.model });
+      const legacy = ['slot-self.bin', 'slot-905433211462.bin', 'warmup.bin'];
+      for (const name of legacy) fs.writeFileSync(path.join(slotsDir, name), 'legacy');
+      fs.writeFileSync(path.join(slotsDir, 'slot-other-0000000000000000.bin'), 'old-model');
+      fs.writeFileSync(path.join(slotsDir, 'warmup-0000000000000000.bin'), 'old-model');
+      const keepFresh = path.join(slotsDir, `slot-keep-${tag}.bin`);
+      const dropStale = path.join(slotsDir, `slot-drop-${tag}.bin`);
+      fs.writeFileSync(keepFresh, 'fresh');
+      fs.writeFileSync(dropStale, 'stale');
+      const past = new Date(Date.now() - 60000);
+      fs.utimesSync(dropStale, past, past);
+      const result = bot.pruneSlotFiles();
+      assert.ok(result.count >= 6);
+      for (const name of [...legacy, 'slot-other-0000000000000000.bin', 'warmup-0000000000000000.bin']) {
+        assert.ok(!fs.existsSync(path.join(slotsDir, name)), `${name} should be removed`);
+      }
+      assert.ok(!fs.existsSync(dropStale), 'stale current-tag slot should be removed');
+      assert.ok(fs.existsSync(keepFresh), 'fresh current-tag slot should be kept');
+      fs.rmSync(keepFresh, { force: true });
     });
 
     await t.test('slots saved before a config change are not restored', async () => {

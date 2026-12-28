@@ -97,6 +97,7 @@ export const DEFAULT_TEXTS = {
     slotSaved: '{label} hafizasi kaydedildi ({tokens} token).',
     memorySaveFailed: '{file} kaydedilemedi: {error}',
     slotSaveFailed: 'Hafiza kaydedilemedi: {error}',
+    slotPruned: 'Eski slot dosyalari temizlendi: {count} dosya ({mb} MB).',
     cacheReady: 'Onbellek hazir ({seconds} sn).',
     warmupDone: 'Model isindi ({seconds} sn). Ilk cevap artik hizli.',
     warmupSkipped: 'Isinma atlandi: {error}',
@@ -693,6 +694,34 @@ function slotNeedsRebuild(filename) {
   }
 }
 
+// Acilista eski adlandirmali (etiketsiz), baska modele ait ya da sistem istemi degistikten
+// sonra gecersiz kalan slot dosyalarini siler; diskte GB'larca birikmesini onler.
+export function pruneSlotFiles() {
+  let count = 0;
+  let bytes = 0;
+  if (!fs.existsSync(SLOT_DIR)) return { count, bytes };
+  for (const name of fs.readdirSync(SLOT_DIR)) {
+    const m = /^(?:slot-.+?|warmup)(?:-([a-f0-9]{16}))?\.bin$/.exec(name);
+    if (!m) continue;
+    const full = path.join(SLOT_DIR, name);
+    let st;
+    try {
+      st = fs.statSync(full);
+      if (!st.isFile()) continue;
+    } catch {
+      continue;
+    }
+    if (m[1] === tag && !slotNeedsRebuild(name)) continue;
+    try {
+      fs.unlinkSync(full);
+      count++;
+      bytes += st.size;
+    } catch {}
+  }
+  if (count) log(T('logs.slotPruned', { count, mb: (bytes / 1048576).toFixed(0) }));
+  return { count, bytes };
+}
+
 // Kayitli slot KV'sini geri yukler; boylece sistem promptu ve gecmis CPU'da yeniden islenmez.
 // Dosya yoksa sunucuya hic sormayiz: basarisiz geri yukleme slot 0'daki mevcut KV'yi siliyor.
 async function restoreSlotFile(filename, label) {
@@ -968,6 +997,7 @@ async function warmup(attempt = 1) {
 async function prepareModel() {
   if (modelReady || prepareStarted) return;
   prepareStarted = true;
+  pruneSlotFiles();
   try {
     if (await restoreSlotFile('warmup-' + tag + '.bin', 'Model')) {
       modelReady = true;
