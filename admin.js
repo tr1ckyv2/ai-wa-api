@@ -1,5 +1,5 @@
 // Optional local admin panel: performance, chats, memory, models, logs and config editing over HTTP.
-// It listens on adminHost (127.0.0.1 by default) and every /api request needs the adminToken as a Bearer token.
+// It listens on adminHost (127.0.0.1 by default) and every /api request needs adminToken (X-Admin-Token header, or Bearer token).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -132,12 +132,21 @@ async function readLogTail(filename, count) {
   }
 }
 
+function tokenEquals(given, token) {
+  const a = crypto.createHash('sha256').update(String(given || '')).digest();
+  const b = crypto.createHash('sha256').update(token).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
 function tokenMatches(header, token) {
   const m = /^Bearer\s+(.+)$/i.exec(String(header || '').trim());
-  if (!m) return false;
-  const given = crypto.createHash('sha256').update(m[1]).digest();
-  const expected = crypto.createHash('sha256').update(token).digest();
-  return crypto.timingSafeEqual(given, expected);
+  return Boolean(m) && tokenEquals(m[1], token);
+}
+
+// X-Admin-Token keeps the Authorization header free for a reverse proxy (for example ngrok Basic Auth).
+function requestAuthorized(req, token) {
+  const direct = req.headers['x-admin-token'];
+  return direct ? tokenEquals(String(direct).trim(), token) : tokenMatches(req.headers.authorization, token);
 }
 
 function readBody(req) {
@@ -886,7 +895,7 @@ const PAGE = `<!doctype html>
   async function api(path, options) {
     var opts = options || {};
     var headers = Object.assign({}, opts.headers || {}, {
-      Authorization: 'Bearer ' + token,
+      'X-Admin-Token': token,
       'X-Admin-Lang': lang
     });
     if (opts.body) headers['Content-Type'] = 'application/json';
@@ -1397,7 +1406,7 @@ export function startAdminServer({
         sendApiError(res, 404, lang, 'notFound');
         return;
       }
-      if (!tokenMatches(req.headers.authorization, tokenValue)) {
+      if (!requestAuthorized(req, tokenValue)) {
         sendApiError(res, 401, lang, 'unauthorized', {}, { 'WWW-Authenticate': 'Bearer' });
         return;
       }
