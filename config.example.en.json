@@ -88,7 +88,7 @@
       "uncaughtError": "Unexpected error: {error}",
       "unhandledRejection": "Unexpected promise error: {error}",
       "startupError": "Startup error: {error}",
-      "adminReady": "Admin panel ready: http://127.0.0.1:{port}",
+      "adminReady": "Admin panel ready: http://{host}:{port}",
       "adminNoToken": "Admin panel not started: adminToken is empty (fill it in config.json).",
       "adminError": "Admin panel could not start: {error}",
       "adminConfigSaved": "Settings saved from the admin panel. Restart the bot to apply the changes.",
@@ -161,6 +161,7 @@
   "backupKeep": 7,
   "streamMetrics": true,
   "adminEnabled": false,
+  "adminHost": "127.0.0.1",
   "adminPort": 8787,
   "adminToken": ""
 }

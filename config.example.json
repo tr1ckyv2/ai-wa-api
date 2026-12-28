@@ -45,6 +45,7 @@
   "backupKeep": 7,
   "streamMetrics": true,
   "adminEnabled": false,
+  "adminHost": "127.0.0.1",
   "adminPort": 8787,
   "adminToken": ""
 }

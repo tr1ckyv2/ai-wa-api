@@ -28,7 +28,7 @@ const OWNER_LABEL = String(OWNER_NAME).trim().split(/\s+/)[0] || 'Owner';
 const OP_NAME = CONFIG.opContactName || 'Contact';
 // Bilgisayar araclari (pc_run, pc_screenshot) varsayilan olarak kapalidir; config.json'da enablePcTools: true ise acilir.
 const PC_TOOLS_ENABLED = CONFIG.enablePcTools === true;
-// Yonetim arayuzu varsayilan olarak kapalidir; adminEnabled: true ve adminToken doluysa 127.0.0.1'de acilir.
+// Yonetim arayuzu varsayilan olarak kapalidir; adminEnabled: true ve adminToken doluysa adminHost (varsayilan 127.0.0.1) adresinde acilir.
 const ADMIN_ENABLED = CONFIG.adminEnabled === true;
 const ADMIN_PORT_VALUE = Number(CONFIG.adminPort);
 const ADMIN_PORT =
@@ -41,6 +41,7 @@ const ADMIN_PORT =
     ? ADMIN_PORT_VALUE
     : 8787;
 const ADMIN_TOKEN = String(CONFIG.adminToken || '').trim();
+const ADMIN_HOST = String(CONFIG.adminHost || '').trim() || '127.0.0.1';
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SPEAKER_TAG_RE = new RegExp(`^\\[(?:${escapeRe(OWNER_LABEL)}|${escapeRe(OP_NAME)})\\]:\\s*`, 'i');
 const OWNER_TAG_RE = new RegExp(`^\\[${escapeRe(OWNER_LABEL)}\\]:`, 'i');
@@ -129,7 +130,7 @@ export const DEFAULT_TEXTS = {
     uncaughtError: 'Beklenmeyen hata: {error}',
     unhandledRejection: 'Beklenmeyen promise hatasi: {error}',
     startupError: 'Baslatma hatasi: {error}',
-    adminReady: 'Yonetim arayuzu hazir: http://127.0.0.1:{port}',
+    adminReady: 'Yonetim arayuzu hazir: http://{host}:{port}',
     adminNoToken: 'Yonetim arayuzu baslatilmadi: adminToken bos (config.json icinde doldur).',
     adminError: 'Yonetim arayuzu baslatilamadi: {error}',
     adminConfigSaved: 'Ayarlar yonetim arayuzunden kaydedildi. Degisiklikler yeniden baslatinca gecerli olur.',
@@ -1733,6 +1734,7 @@ export function startAdmin() {
   }
   adminHandle = startAdminServer({
     port: ADMIN_PORT,
+    host: ADMIN_HOST,
     token: ADMIN_TOKEN,
     configPath: path.join(ROOT, 'config.json'),
     logFile: path.join(ROOT, LOG_FILE),

@@ -1,5 +1,5 @@
 // Optional local admin panel: performance, chats, memory, models, logs and config editing over HTTP.
-// It listens only on 127.0.0.1 and every /api request needs the adminToken as a Bearer token.
+// It listens on adminHost (127.0.0.1 by default) and every /api request needs the adminToken as a Bearer token.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -36,6 +36,7 @@ const ADMIN_MESSAGES = {
     keyMustBeArray: '"{key}" must be an array.',
     keyMustBeBoolean: '"{key}" must be true or false.',
     adminPortInvalid: '"adminPort" must be an integer between 0 and 65535.',
+    adminHostInvalid: '"adminHost" must be an IPv4 address (for example 127.0.0.1 or 192.168.1.198).',
     adminTokenRequired: '"adminToken" is required when "adminEnabled" is true.',
   },
   tr: {
@@ -65,6 +66,7 @@ const ADMIN_MESSAGES = {
     keyMustBeArray: '"{key}" bir dizi olmalı.',
     keyMustBeBoolean: '"{key}" true veya false olmalı.',
     adminPortInvalid: '"adminPort" 0 ile 65535 arasında bir tam sayı olmalı.',
+    adminHostInvalid: '"adminHost" bir IPv4 adresi olmalı (örneğin 127.0.0.1 veya 192.168.1.198).',
     adminTokenRequired: '"adminEnabled" true ise "adminToken" gerekli.',
   },
 };
@@ -161,8 +163,14 @@ function readBody(req) {
 
 function validateConfig(cfg) {
   if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return { key: 'configNotObject' };
-  for (const key of ['model', 'serverUrl', 'adminToken']) {
+  for (const key of ['model', 'serverUrl', 'adminToken', 'adminHost']) {
     if (key in cfg && typeof cfg[key] !== 'string') return { key: 'keyMustBeString', vars: { key } };
+  }
+  if ('adminHost' in cfg && cfg.adminHost !== '') {
+    const parts = cfg.adminHost.split('.');
+    if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p) || Number(p) > 255)) {
+      return { key: 'adminHostInvalid' };
+    }
   }
   for (const key of ['model', 'serverUrl']) {
     if (typeof cfg[key] !== 'string' || !cfg[key].trim()) return { key: 'keyRequiredString', vars: { key } };
@@ -310,7 +318,7 @@ const PAGE = `<!doctype html>
 
   <section id="login">
     <h2 data-i18n="loginTitle">Log in</h2>
-    <p class="muted" data-i18n-html="loginHint">Enter the <code>adminToken</code> value from <code>config.json</code>. The panel listens only on 127.0.0.1.</p>
+    <p class="muted" data-i18n-html="loginHint">Enter the <code>adminToken</code> value from <code>config.json</code>. The panel listens only on its local network address.</p>
     <form id="login-form">
       <input id="token" type="password" placeholder="Admin token" data-i18n-placeholder="tokenPlaceholder" autocomplete="current-password" required>
       <button type="submit" class="primary" data-i18n="loginButton">Log in</button>
@@ -488,7 +496,7 @@ const PAGE = `<!doctype html>
       restartButton: 'Restart bot',
       logout: 'Log out',
       loginTitle: 'Log in',
-      loginHint: 'Enter the <code>adminToken</code> value from <code>config.json</code>. The panel listens only on 127.0.0.1.',
+      loginHint: 'Enter the <code>adminToken</code> value from <code>config.json</code>. The panel listens only on its local network address.',
       tokenPlaceholder: 'Admin token',
       loginButton: 'Log in',
       models: "Models",
@@ -630,7 +638,7 @@ const PAGE = `<!doctype html>
       restartButton: 'Botu yeniden başlat',
       logout: 'Çıkış yap',
       loginTitle: 'Giriş yap',
-      loginHint: '<code>config.json</code> dosyasındaki <code>adminToken</code> değerini gir. Panel yalnızca 127.0.0.1 üzerinde dinler.',
+      loginHint: '<code>config.json</code> dosyasındaki <code>adminToken</code> değerini gir. Panel yalnızca yerel ağ adresinde dinler.',
       tokenPlaceholder: 'Yönetici tokenı',
       loginButton: 'Giriş yap',
       models: "Modeller",
@@ -1338,6 +1346,7 @@ const PAGE = `<!doctype html>
 
 export function startAdminServer({
   port = 8787,
+  host = HOST,
   token,
   configPath,
   logFile,
@@ -1355,13 +1364,18 @@ export function startAdminServer({
   const tokenValue = String(token || '').trim();
   if (!tokenValue) throw new Error('adminToken is empty');
   if (!configPath) throw new Error('configPath is required');
+  const bindHost = String(host || HOST).trim() || HOST;
+  const hostPattern = new RegExp(
+    `^(127\\.0\\.0\\.1|localhost${bindHost === '127.0.0.1' || bindHost === 'localhost' ? '' : `|${bindHost.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`})(:\\d+)?$`,
+    'i',
+  );
 
   const server = http.createServer(async (req, res) => {
     const lang = requestLang(req);
     try {
-      // Accept only local host names; this blocks DNS rebinding from web pages.
-      const host = String(req.headers.host || '');
-      if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host)) {
+      // Accept only the configured local address; this blocks DNS rebinding from web pages.
+      const reqHost = String(req.headers.host || '');
+      if (!hostPattern.test(reqHost)) {
         sendApiError(res, 403, lang, 'forbiddenHost');
         return;
       }
@@ -1535,10 +1549,10 @@ export function startAdminServer({
       onLog('logs.adminError', { error: e?.message || e });
       reject(e);
     });
-    server.listen(port, HOST, () => {
+    server.listen(port, bindHost, () => {
       const addr = server.address();
       const actualPort = addr && typeof addr === 'object' ? addr.port : port;
-      onLog('logs.adminReady', { port: actualPort });
+      onLog('logs.adminReady', { host: bindHost, port: actualPort });
       resolve(actualPort);
     });
   });
