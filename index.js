@@ -16,6 +16,7 @@ import { MemoryStore } from './memory-store.js';
 import { ModelProfiles, cacheTag, modelError } from './models.js';
 import { createTerminal } from './terminal.js';
 import { createFtpServer } from './ftp.js';
+import { loadFtpTls } from './ftp-tls.js';
 
 // Dusunme modu her istekte kapali gonderilir (model Gemma 4).
 const NO_THINK = { enable_thinking: false };
@@ -1779,11 +1780,20 @@ export function startAdmin() {
     return null;
   }
   const terminal = createTerminal();
+  let ftpTls = null;
+  if (CONFIG.ftpTls !== false) {
+    try {
+      ftpTls = loadFtpTls({ dir: path.join(ROOT, 'ftp-tls') });
+    } catch (e) {
+      log('[ftp] TLS sertifikasi hazirlanamadi, FTP TLS olmadan calisacak:', e?.message || e);
+    }
+  }
   ftpHandle = createFtpServer({
     host: String(CONFIG.ftpHost || '').trim() || '0.0.0.0',
     port: Number.isInteger(Number(CONFIG.ftpPort)) && Number(CONFIG.ftpPort) >= 1 && Number(CONFIG.ftpPort) <= 65535 ? Number(CONFIG.ftpPort) : 2121,
     username: 'admin',
     password: ADMIN_TOKEN,
+    tls: ftpTls ? { key: ftpTls.key, cert: ftpTls.cert, requireTls: CONFIG.ftpRequireTls !== false } : null,
     settingsFile: path.join(ROOT, 'ftp-settings.json'),
     runFile: (filePath, opts) => terminal.runFile(filePath, opts),
     log: (...parts) => log('[ftp]', ...parts),

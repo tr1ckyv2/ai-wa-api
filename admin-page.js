@@ -624,6 +624,9 @@ export const PAGE = `<!doctype html>
       ftpUser: 'User',
       ftpPass: 'Password',
       ftpPassHint: 'panel adminToken',
+      ftpTlsOn: 'TLS',
+      ftpTlsOff: 'No TLS',
+      ftpTlsRequired: 'TLS required',
       ftpRoot: 'Folder',
       ftpNoFiles: 'This folder is empty.',
       ftpNoFile: 'Choose a file first.',
@@ -842,6 +845,9 @@ export const PAGE = `<!doctype html>
       ftpUser: 'Kullanıcı',
       ftpPass: 'Şifre',
       ftpPassHint: 'panel adminToken',
+      ftpTlsOn: 'TLS',
+      ftpTlsOff: 'TLS yok',
+      ftpTlsRequired: 'TLS zorunlu',
       ftpRoot: 'Klasör',
       ftpNoFiles: 'Bu klasör boş.',
       ftpNoFile: 'Önce bir dosya seçin.',
@@ -1463,6 +1469,7 @@ export const PAGE = `<!doctype html>
     lines.push((data.running ? t('ftpStatusOn') : t('ftpStatusOff')) + (data.error ? ' (' + data.error + ')' : ''));
     if (data.addresses && data.addresses.length) lines.push(t('ftpAddress') + ': ' + data.addresses.join(', '));
     lines.push(t('ftpUser') + ': ' + data.username + ' · ' + t('ftpPass') + ': ' + t('ftpPassHint'));
+    lines.push((data.tls ? t('ftpTlsOn') : t('ftpTlsOff')) + (data.tlsRequired ? ' (' + t('ftpTlsRequired') + ')' : ''));
     lines.push(t('ftpRoot') + ': / (' + t('ftpAllDrives') + ')');
     $('ftp-status').textContent = lines.join(NL);
   }

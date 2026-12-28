@@ -4,11 +4,13 @@ import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
+import tls from 'node:tls';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createFtpServer } from '../ftp.js';
+import { loadFtpTls } from '../ftp-tls.js';
 import { startAdminServer } from '../admin.js';
 
 const isWindows = process.platform === 'win32';
@@ -42,7 +44,7 @@ class MiniFtp extends EventEmitter {
     this.queue = [];
     this.waiters = [];
     socket.setEncoding('utf8');
-    socket.on('data', (chunk) => {
+    this.onData = (chunk) => {
       this.buffer += chunk;
       let idx;
       while ((idx = this.buffer.indexOf('\r\n')) >= 0) {
@@ -50,8 +52,12 @@ class MiniFtp extends EventEmitter {
         this.buffer = this.buffer.slice(idx + 2);
         this.push(line);
       }
-    });
+    };
+    socket.on('data', this.onData);
     socket.on('error', () => {});
+  }
+  detach() {
+    this.socket.removeListener('data', this.onData);
   }
   push(line) {
     if (this.waiters.length) this.waiters.shift().resolve(line);
@@ -70,15 +76,17 @@ class MiniFtp extends EventEmitter {
   }
 }
 
-async function openPassive(ftp) {
+async function openPassive(ftp, { secure = false } = {}) {
   const reply = await ftp.cmd('PASV');
   const m = /\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)/.exec(reply);
   assert.ok(m, 'PASV reply: ' + reply);
   assert.match(reply, /^227 Entering Passive Mode \(127,0,0,1,/);
   const port = Number(m[5]) * 256 + Number(m[6]);
-  const data = net.connect(port, '127.0.0.1');
+  const data = secure
+    ? tls.connect({ host: '127.0.0.1', port, rejectUnauthorized: false, servername: 'localhost' })
+    : net.connect(port, '127.0.0.1');
   data.on('error', () => {});
-  await once(data, 'connect');
+  await once(data, secure ? 'secureConnect' : 'connect');
   return data;
 }
 
@@ -293,6 +301,83 @@ test('FTP protocol: root drives, CWD drive, STOR/RETR/delete outside project and
     await ftp.cmd('QUIT');
   } finally {
     try { sock?.destroy(); } catch {}
+    await server.stop();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('FTP protocol: explicit TLS requires AUTH TLS and encrypts data connections', { skip }, async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-ftp-tls-'));
+  const workDir = path.join(temp, 'work');
+  fs.mkdirSync(workDir);
+  const virtDir = toVirtual(workDir);
+  let certs;
+  try {
+    certs = loadFtpTls({ dir: path.join(temp, 'tls') });
+  } catch (e) {
+    fs.rmSync(temp, { recursive: true, force: true });
+    return; // openssl is not available on this machine.
+  }
+  const port = await getFreePort();
+  const server = createFtpServer({
+    host: '127.0.0.1',
+    port,
+    username: 'admin',
+    password: 'tls-password',
+    tls: { key: certs.key, cert: certs.cert, requireTls: true },
+    runFile: async () => ({ ok: true }),
+    log: () => {},
+  });
+  let raw;
+  let secureControl;
+  try {
+    const started = await server.start();
+    assert.equal(started.tls, true);
+    assert.equal(started.tlsRequired, true);
+
+    raw = net.connect(port, '127.0.0.1');
+    const plain = new MiniFtp(raw);
+    await once(raw, 'connect');
+    assert.match(await plain.nextReply(), /^220/);
+    const featLines = [await plain.cmd('FEAT')];
+    while (!featLines.at(-1).startsWith('211 ')) featLines.push(await plain.nextReply());
+    assert.match(featLines.join('\n'), /AUTH TLS/);
+    assert.match(await plain.cmd('USER admin'), /^530/);
+    assert.match(await plain.cmd('PASS tls-password'), /^530/);
+
+    assert.match(await plain.cmd('AUTH TLS'), /^234/);
+    plain.detach();
+    secureControl = tls.connect({ socket: raw, rejectUnauthorized: false, servername: 'localhost' });
+    secureControl.on('error', () => {});
+    await once(secureControl, 'secureConnect');
+    const ftp = new MiniFtp(secureControl);
+    assert.match(await ftp.cmd('USER admin'), /^331/);
+    assert.match(await ftp.cmd('PASS tls-password'), /^230/);
+    assert.match(await ftp.cmd('PBSZ 0'), /^200/);
+    assert.match(await ftp.cmd('PROT P'), /^200/);
+    assert.match(await ftp.cmd('CWD ' + virtDir), /^250/);
+
+    const data = await openPassive(ftp, { secure: true });
+    assert.match(await ftp.cmd('STOR tls.txt'), /^150/);
+    data.end('encrypted transfer');
+    assert.match(await ftp.nextReply(), /^226/);
+    data.destroy();
+    assert.equal(fs.readFileSync(path.join(workDir, 'tls.txt'), 'utf8'), 'encrypted transfer');
+
+    const readData = await openPassive(ftp, { secure: true });
+    const chunks = [];
+    readData.on('data', (chunk) => chunks.push(chunk));
+    const closed = once(readData, 'close');
+    assert.match(await ftp.cmd('RETR tls.txt'), /^150/);
+    await closed;
+    assert.match(await ftp.nextReply(), /^226/);
+    readData.destroy();
+    assert.equal(Buffer.concat(chunks).toString('utf8'), 'encrypted transfer');
+
+    assert.match(await ftp.cmd('QUIT'), /^221/);
+  } finally {
+    try { secureControl?.destroy(); } catch {}
+    try { raw?.destroy(); } catch {}
     await server.stop();
     fs.rmSync(temp, { recursive: true, force: true });
   }

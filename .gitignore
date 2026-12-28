@@ -24,3 +24,4 @@ memory.sqlite*
 warmup-*.bin
 semantic-model/
 backups/
+ftp-tls/

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
+import tls from 'node:tls';
 import crypto from 'node:crypto';
 
 const EXEC_EXTS = new Set(['.exe', '.com', '.bat', '.cmd', '.ps1', '.msi']);
@@ -76,6 +77,7 @@ export function createFtpServer({
   port = 2121,
   username = 'admin',
   password = '',
+  tls: tlsOptions = null,
   settingsFile = '',
   runFile,
   log = () => {},
@@ -87,6 +89,10 @@ export function createFtpServer({
   const ftpUser = String(username || 'admin');
   const ftpPass = String(password || '');
   const state = { server: null, running: false, error: '' };
+  const tlsConfig = tlsOptions && tlsOptions.key && tlsOptions.cert
+    ? { key: String(tlsOptions.key), cert: String(tlsOptions.cert), requireTls: tlsOptions.requireTls !== false }
+    : null;
+  const secureContext = tlsConfig ? tls.createSecureContext({ key: tlsConfig.key, cert: tlsConfig.cert }) : null;
   let settings = { autoRun: false, trusted: false };
 
   if (settingsFile && fs.existsSync(settingsFile)) {
@@ -269,6 +275,8 @@ export function createFtpServer({
       host: boundHost,
       port: boundPort,
       username: ftpUser,
+      tls: Boolean(secureContext),
+      tlsRequired: Boolean(tlsConfig && tlsConfig.requireTls),
       root: '/',
       autoRun: settings.autoRun,
       trusted: settings.trusted,
@@ -455,6 +463,9 @@ export function createFtpServer({
   }
 
   async function handleClient(sock) {
+    let currentSock = sock;
+    let tlsActive = false;
+    let dataProtected = false;
     let cwdVirtual = '/';
     let pendingUser = '';
     let authed = false;
@@ -466,7 +477,7 @@ export function createFtpServer({
     let chain = Promise.resolve();
 
     const reply = (line) => {
-      if (!sock.destroyed) sock.write(line + '\r\n');
+      if (!currentSock.destroyed) currentSock.write(line + '\r\n');
     };
     const closeData = () => {
       if (dataServer) {
@@ -489,14 +500,19 @@ export function createFtpServer({
       let local = normalizeIp(sock.localAddress);
       if (!local) local = normalizeIp(boundHost);
       const bindAddress = net.isIP(local) ? local : '127.0.0.1';
-      srv.on('connection', (ds) => {
-        if (normalizeIp(ds.remoteAddress) !== expectedPeer) {
-          ds.destroy();
+      srv.on('connection', (raw) => {
+        if (normalizeIp(raw.remoteAddress) !== expectedPeer) {
+          raw.destroy();
           return;
         }
         if (dataServer === srv) {
           try { srv.close(); } catch {}
           dataServer = null;
+        }
+        let ds = raw;
+        if (dataProtected && secureContext) {
+          ds = new tls.TLSSocket(raw, { isServer: true, secureContext });
+          ds.on('error', () => {});
         }
         const waiter = dataWaiters.shift();
         if (waiter) {
@@ -723,6 +739,10 @@ export function createFtpServer({
       const arg = space === -1 ? '' : trimmed.slice(space + 1).trim();
 
       if (cmd === 'USER') {
+        if (tlsConfig && tlsConfig.requireTls && !tlsActive) {
+          reply('530 TLS gerekli; once AUTH TLS kullanin.');
+          return;
+        }
         pendingUser = arg;
         authed = false;
         reply('331 Kullanici adi alindi; sifre gonder.');
@@ -738,7 +758,7 @@ export function createFtpServer({
       if (cmd === 'QUIT') {
         reply('221 Gorusuruz.');
         closeData();
-        try { sock.end(); } catch {}
+        try { currentSock.end(); } catch {}
         return;
       }
       if (cmd === 'NOOP') {
@@ -757,6 +777,11 @@ export function createFtpServer({
         reply(' SIZE');
         reply(' MDTM');
         reply(' SITE EXEC');
+        if (secureContext) {
+          reply(' AUTH TLS');
+          reply(' PBSZ');
+          reply(' PROT');
+        }
         reply('211 End');
         return;
       }
@@ -765,11 +790,70 @@ export function createFtpServer({
         return;
       }
       if (cmd === 'HELP') {
-        reply('214 Commands: USER PASS PWD CWD CDUP TYPE PASV EPSV LIST NLST RETR STOR DELE MKD RMD SIZE MDTM RNFR RNTO SITE EXEC QUIT');
+        reply('214 Commands: USER PASS PWD CWD CDUP TYPE PASV EPSV LIST NLST RETR STOR DELE MKD RMD SIZE MDTM RNFR RNTO SITE EXEC AUTH PBSZ PROT QUIT');
         return;
       }
-      if (cmd === 'AUTH' || cmd === 'PBSZ' || cmd === 'PROT') {
-        reply('502 TLS/SSL desteklenmiyor.');
+      if (cmd === 'AUTH') {
+        if (!secureContext) {
+          reply('502 TLS/SSL desteklenmiyor.');
+          return;
+        }
+        if (tlsActive) {
+          reply('503 TLS zaten etkin.');
+          return;
+        }
+        const proto = arg.toUpperCase();
+        if (!['TLS', 'SSL', 'TLS-C'].includes(proto)) {
+          reply('504 Desteklenmeyen AUTH turu.');
+          return;
+        }
+        pendingUser = '';
+        authed = false;
+        renameFrom = '';
+        dataProtected = false;
+        closeData();
+        await new Promise((resolve) => {
+          sock.write('234 TLS anlasmasi baslatilsin.\r\n', () => {
+            detachSocket(sock);
+            sock.pause();
+            try {
+              const tlsSocket = new tls.TLSSocket(sock, { isServer: true, secureContext });
+              currentSock = tlsSocket;
+              tlsActive = true;
+              attachSocket(tlsSocket);
+            } catch (e) {
+              log('FTP TLS hatasi:', e?.message || e);
+            }
+            resolve();
+          });
+        });
+        return;
+      }
+      if (cmd === 'PBSZ') {
+        if (!tlsActive) {
+          reply('503 Once AUTH TLS kullanin.');
+          return;
+        }
+        reply('200 PBSZ=0.');
+        return;
+      }
+      if (cmd === 'PROT') {
+        if (!tlsActive) {
+          reply('503 Once AUTH TLS kullanin.');
+          return;
+        }
+        const level = arg.trim().toUpperCase();
+        if (level === 'P') {
+          dataProtected = true;
+          reply('200 Veri korumasi ozel.');
+          return;
+        }
+        if (level === 'C') {
+          dataProtected = false;
+          reply('200 Veri korumasi kapali.');
+          return;
+        }
+        reply('536 Desteklenmeyen PROT seviyesi.');
         return;
       }
       if (!authed) {
@@ -882,8 +966,7 @@ export function createFtpServer({
       return `${result.file || ''}${result.trusted ? ' (TrustedInstaller)' : ' (Administrator)'}`;
     }
 
-    sock.setEncoding('utf8');
-    sock.on('data', (chunk) => {
+    const onData = (chunk) => {
       buffer += chunk;
       let idx;
       while ((idx = buffer.indexOf('\n')) >= 0) {
@@ -898,9 +981,20 @@ export function createFtpServer({
         buffer = '';
         reply('500 Line too long.');
       }
-    });
-    sock.on('close', closeData);
-    sock.on('error', () => closeData());
+    };
+    const onClose = () => closeData();
+    const onError = () => closeData();
+    const detachSocket = (stream) => {
+      stream.removeListener('data', onData);
+      stream.removeListener('close', onClose);
+    };
+    const attachSocket = (stream) => {
+      stream.setEncoding('utf8');
+      stream.on('data', onData);
+      stream.on('close', onClose);
+      stream.on('error', onError);
+    };
+    attachSocket(sock);
     reply('220 WhatsApp Asistan FTP hazir.');
   }
 

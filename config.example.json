@@ -47,5 +47,7 @@
   "adminEnabled": false,
   "adminHost": "127.0.0.1",
   "adminPort": 8787,
-  "adminToken": ""
+  "adminToken": "",
+  "ftpTls": true,
+  "ftpRequireTls": true
 }
