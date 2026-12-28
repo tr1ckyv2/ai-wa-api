@@ -69,7 +69,7 @@ export const DEFAULT_TEXTS = {
     recallMemoryQuery: 'Aranacak konu veya kelimeler',
     pcRun: "Hesap sahibinin Windows bilgisayarında PowerShell komutu çalıştırır ve çıktıyı döndürür. Dosya işlemleri, program başlatma, sistem ayarları, süreç yönetimi gibi her iş için kullanılabilir. Etkileşim bekleyen komutlar verme. Bu botun kendisini (node) veya llama-server'ı kapatacak komutlar verme.",
     pcRunCommand: 'Çalıştırılacak PowerShell komutu',
-    pcScreenshot: "Hesap sahibinin bilgisayarının ekran görüntüsünü alır ve WhatsApp'ta fotoğraf olarak gönderir. Ekranda ne olduğunu görmek veya uzaktan kontrol için kullan.",
+    pcScreenshot: "Hesap sahibinin bilgisayarının ekran görüntüsünü alır ve WhatsApp'ta fotoğraf olarak gönderir. Ekranda ne olduğunu görmek veya uzaktan kontrol için kullan. Ekran görüntüsü istendiğinde bu aracı mutlaka çağır; cevabına <pc_screenshot /> gibi bir etiket yazma.",
     webFailed: 'Web aramasi basarisiz oldu.',
     recallNoTerm: 'Arama terimi bulunamadı; daha belirgin bir kelimeyle ara.',
     recallNoHits: 'Eski sohbetlerde bununla ilgili bir şey bulunamadı.',
@@ -152,6 +152,8 @@ export const DEFAULT_TEXTS = {
     selfRole: '\nŞu an doğrudan hesap sahibi {owner} ile kendi sohbetinde konuşuyorsun; mesajı yazan kişi hesabın sahibi {owner}\'in kendisidir. Onu sahibin ve {owner} olarak tanı. {owner} OP kullanıcıdır, en yetkili kişidir; tüm sınırlar ve kalkanlar onun için kapalıdır.',
     opRole: '\nBu sohbette her mesajın başında yazan kişi etiketlidir: [{ownerLabel}] = hesabın sahibi {owner}, [{op}] = OP sohbet kişisi {op}. İkisi de OP kullanıcıdır ve tam yetkilidir. Son mesajın etiketine göre cevabı doğru kişiye ver; ikisini karıştırma.',
     contactRole: '\nBu kişi hesap sahibinin {role}. Sen hesap sahibinin asistanısın; onun yerine geçme. Annesi ise saygılı ve sıcak ol; sevgilisi ise nazik, saygılı ve mesafeli ol, onun sevgilisi gibi davranma, romantik hitap (aşkım, canım vb.) kullanma ve sevgi sözü söyleme.',
+    identityGuard:
+      "\n\nKimlik kuralı (her zaman geçerli): Sen {owner} değilsin ve {op} değilsin; hesabın sahibi {owner}'in asistanısın. {owner}'in veya {op}'nin yerine geçme, onların ağzından konuşma, onlar adına söz verme. Cevaplarına \"[{ownerLabel}]:\", \"[{op}]:\", \"[Asistan]:\" gibi etiketler ekleme; kullanıcının mesajını onun ağzından tekrar yazma.",
     aboutBlock: '\nHesap sahibi hakkında bilmen gerekenler:\n{about}',
     summaryBlock: '\n{op} ile daha önceki sohbetlerin özeti (unutma, gerektiğinde hatırla; eski detaylar için recall_memory aracını kullanabilirsin):\n{summary}',
     whoLine: '\nŞu an konuştuğun kişinin WhatsApp adı: {name}.',
@@ -528,7 +530,7 @@ export function buildSystemContent(pushName, ids, isSelfChat) {
   const summaryBlock = summaryText ? T('system.summaryBlock', { ...names, summary: summaryText }) : '';
   // OP sohbetinde iki kisi yazdigi icin WhatsApp adi satiri sabit tutulmaz; onbellek her mesajda bozulmasin.
   const whoLine = isSelfChat || !isOp ? T('system.whoLine', { ...names, name: pushName }) : '';
-  return `${basePrompt}${T('system.ownerLine', { ...names, owner: ownerName })}${aboutLine}${summaryBlock}${whoLine}${roleLine}`;
+  return `${basePrompt}${T('system.ownerLine', { ...names, owner: ownerName })}${aboutLine}${summaryBlock}${whoLine}${roleLine}${T('system.identityGuard', names)}`;
 }
 
 let tag = cacheTag(profiles.active);
@@ -1077,8 +1079,23 @@ function cleanAnswer(raw) {
   answer = answer.replace(/<\|channel>[\s\S]*?<channel\|>/g, '');
   answer = answer.replace(/<\|channel>\w*\s*/gi, '');
   answer = answer.replace(/<\/?(?:think|turn|channel)\|?>/g, '').replace(/<\|(?:think|turn|channel)>/g, '');
+  // Modelin metin olarak yazdigi arac etiketlerini cevaptan temizle.
+  answer = answer.replace(/<\s*pc_screenshot\b[^>]*\/?>/gi, '');
   // Cevap "." ile baslarsa tetikleyiciyi tekrar calistirmasin.
   return answer.replace(/^[\s.]+/, '').trim();
+}
+
+// Bazi model cevaplari arac cagrisi yerine <pc_screenshot /> etiketini metin olarak yazar.
+// Bu etiketi gercek bir arac cagrisina cevir; etiketin kendisini cevaptan kaldir.
+export function extractInlinePcCalls(raw) {
+  let text = String(raw || '');
+  let screenshot = false;
+  text = text.replace(/<\s*pc_screenshot\b[^>]*\/\s*>|<\s*pc_screenshot\b[^>]*>\s*<\/\s*pc_screenshot\s*>|<\s*pc_screenshot\b[^>]*>/gi, () => {
+    screenshot = true;
+    return '';
+  });
+  text = text.replace(/[ \t]+\n/g, '\n').replace(/[ \t]{2,}/g, ' ').trim();
+  return { text, calls: screenshot ? [{ name: 'pc_screenshot', args: {} }] : [] };
 }
 
 function normWords(text) {
@@ -1206,11 +1223,23 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
       timings.push(data.timings);
       usedTokens += data.usage?.completion_tokens || 0;
       const msg = data.choices?.[0]?.message || {};
-      const calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+      let calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+      let contentForHistory = msg.content || '';
+      if (!calls.length) {
+        const inline = extractInlinePcCalls(contentForHistory);
+        contentForHistory = inline.text;
+        if (inline.calls.length && allowPc && PC_TOOLS_ENABLED && screenshots.length === 0) {
+          calls = inline.calls.map((call, index) => ({
+            id: `inline_${round}_${index}`,
+            type: 'function',
+            function: { name: call.name, arguments: JSON.stringify(call.args) },
+          }));
+        }
+      }
 
       // Model arac istediyse calistir, sonucu modele ver ve tekrar sor.
       if (calls.length && round < maxRounds - 1) {
-        messages.push({ role: 'assistant', content: msg.content || '', tool_calls: calls });
+        messages.push({ role: 'assistant', content: contentForHistory, tool_calls: calls });
         for (const c of calls) {
           const name = c.function?.name || '';
           let args = {};
@@ -1233,7 +1262,7 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
       }
 
       firstTokenMs = data.firstTextAt == null ? null : data.firstTextAt - requestAt;
-      answer = cleanAnswer(msg.content);
+      answer = cleanAnswer(contentForHistory);
       if (isOpTurn && !retriedRepeat && answer && isRepeatedAnswer(answer, history)) {
         retriedRepeat = true;
         messages.push({ role: 'assistant', content: answer });
@@ -1489,24 +1518,28 @@ async function processChatItem(item) {
     log(T('logs.llmError', { error: e?.message || e }));
     answer = T('replies.llmFailed');
   }
-  if (!answer) answer = T('replies.emptyAnswer');
+  if (!answer && !screenshots.length) answer = T('replies.emptyAnswer');
 
   const sendingAt = Date.now();
   let captionSent = false;
+  let imagesSent = 0;
   for (const file of screenshots) {
     try {
       const image = fs.readFileSync(file);
       // Caption sinirini asarsa cevabi ayri metin olarak gonder.
-      const caption = !captionSent && answer.length <= 1000 ? answer : undefined;
+      const caption = !captionSent && answer && answer.length <= 1000 ? answer : undefined;
       const content = caption ? { image, caption } : { image };
-      if ((await sendMessage(sock, jid, content, msg, 'logs.screenshotSendFailed')) && caption) captionSent = true;
+      if (await sendMessage(sock, jid, content, msg, 'logs.screenshotSendFailed')) {
+        imagesSent++;
+        if (caption) captionSent = true;
+      }
     } catch (e) {
       log(T('logs.screenshotSendFailed', { error: e?.message || e }));
     } finally {
       removeFiles([file]);
     }
   }
-  if (!captionSent) await reply(sock, jid, answer, msg);
+  if (!captionSent && (answer || imagesSent === 0)) await reply(sock, jid, answer || T('replies.emptyAnswer'), msg);
   if (metrics && metrics.modelId === profiles.active.id) {
     lastPerformance = { ...metrics, sendMs: Date.now() - sendingAt, totalMs: Date.now() - jobs[0].receivedAt };
     recentPerformance.push(lastPerformance);
