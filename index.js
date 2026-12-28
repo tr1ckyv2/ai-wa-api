@@ -1780,6 +1780,9 @@ export function startAdmin() {
     return null;
   }
   const terminal = createTerminal();
+  const ftpPassword = String(CONFIG.ftpPassword || '').trim();
+  if (!ftpPassword) log('[ftp] ftpPassword bos (config.json icinde doldur); FTP baslamaz.');
+  else if (ftpPassword === ADMIN_TOKEN) log('[ftp] ftpPassword panel adminToken ile ayni; ayri bir sifre kullan.');
   let ftpTls = null;
   if (CONFIG.ftpTls !== false) {
     try {
@@ -1791,8 +1794,8 @@ export function startAdmin() {
   ftpHandle = createFtpServer({
     host: String(CONFIG.ftpHost || '').trim() || '0.0.0.0',
     port: Number.isInteger(Number(CONFIG.ftpPort)) && Number(CONFIG.ftpPort) >= 1 && Number(CONFIG.ftpPort) <= 65535 ? Number(CONFIG.ftpPort) : 2121,
-    username: 'admin',
-    password: ADMIN_TOKEN,
+    username: String(CONFIG.ftpUser || '').trim() || 'admin',
+    password: ftpPassword,
     tls: ftpTls ? { key: ftpTls.key, cert: ftpTls.cert, requireTls: CONFIG.ftpRequireTls !== false } : null,
     settingsFile: path.join(ROOT, 'ftp-settings.json'),
     runFile: (filePath, opts) => terminal.runFile(filePath, opts),

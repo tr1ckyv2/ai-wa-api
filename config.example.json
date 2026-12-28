@@ -48,6 +48,11 @@
   "adminHost": "127.0.0.1",
   "adminPort": 8787,
   "adminToken": "",
+  "ftpEnabled": true,
+  "ftpHost": "0.0.0.0",
+  "ftpPort": 2121,
+  "ftpUser": "admin",
+  "ftpPassword": "",
   "ftpTls": true,
   "ftpRequireTls": true
 }

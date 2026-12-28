@@ -29,6 +29,8 @@ export const ADMIN_MESSAGES = {
     adminPortInvalid: '"adminPort" must be an integer between 0 and 65535.',
     adminHostInvalid: '"adminHost" must be an IPv4 address (for example 127.0.0.1 or 192.168.1.198).',
     adminTokenRequired: '"adminToken" is required when "adminEnabled" is true.',
+    ftpPortInvalid: '"ftpPort" must be an integer between 1 and 65535.',
+    ftpPasswordSameAsAdmin: '"ftpPassword" must be different from "adminToken".',
   },
   tr: {
     semanticUnavailable: 'Anlam araması kullanılamıyor. Model ve dizin durumunu kontrol edin.',
@@ -59,6 +61,8 @@ export const ADMIN_MESSAGES = {
     adminPortInvalid: '"adminPort" 0 ile 65535 arasında bir tam sayı olmalı.',
     adminHostInvalid: '"adminHost" bir IPv4 adresi olmalı (örneğin 127.0.0.1 veya 192.168.1.198).',
     adminTokenRequired: '"adminEnabled" true ise "adminToken" gerekli.',
+    ftpPortInvalid: '"ftpPort" 1 ile 65535 arasında bir tam sayı olmalı.',
+    ftpPasswordSameAsAdmin: '"ftpPassword" değeri "adminToken" değerinden farklı olmalı.',
   },
 };
 

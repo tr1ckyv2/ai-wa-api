@@ -1001,7 +1001,7 @@ export function createFtpServer({
   function start() {
     if (state.running) return Promise.resolve(status());
     if (!ftpPass) {
-      state.error = 'FTP sifresi bos (adminToken gerekli).';
+      state.error = 'FTP sifresi bos (config.json ftpPassword gerekli).';
       return Promise.reject(new Error(state.error));
     }
     return new Promise((resolve, reject) => {
