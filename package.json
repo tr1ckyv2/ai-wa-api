@@ -1,7 +1,6 @@
 {
-  "name": "ai-wa-api",
-  "version": "1.0.0",
-  "description": "Local-first WhatsApp AI assistant bridge: Baileys + llama.cpp (OpenAI-compatible API) with memory and tools.",
+  "name": "whatsapp-asistan",
+  "private": true,
   "type": "module",
   "main": "index.js",
   "scripts": {

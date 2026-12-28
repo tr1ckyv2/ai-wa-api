@@ -370,7 +370,7 @@ test('smoke tests with a fake LLM', async (t) => {
       assert.equal(bot.store.history(jid).length, 6);
       assert.ok(await waitFor(() => saves.length === 3));
       await bot.slotChain;
-      assert.equal(requests.filter(r => r.prefetch).length, 1);
+      assert.equal(requests.filter(r => r.prefetch).length, 2);
       assert.equal(saves[2], saves[0]);
       await ask(222, 'clear');
       await bot.clearChatFromAdmin(jid);

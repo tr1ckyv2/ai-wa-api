@@ -539,6 +539,7 @@ let activeSlotKey = null;
 let slotDirty = false;
 let idleTimer;
 let maintenance;
+let opPrewarmStarted = false;
 
 // Bir sonraki gerçek mesaj, henüz başlamamış bakımı ve spekülatif üretimi iptal eder.
 // Başlamış disk işlemleri ise slot değişmeden önce tamamlanmalı.
@@ -849,6 +850,59 @@ function scheduleMaintenance(slotKey, history, opts) {
   schedule();
 }
 
+// OP sohbeti (Sema) icin acilista arka planda slot onbellegini hazirlar.
+function opSlotNeedsPrewarm(slotKey) {
+  try {
+    const st = fs.statSync(path.join(SLOT_DIR, slotFileName(slotKey)));
+    if (!st.size) return true;
+    for (const f of ['config.json', 'memory.sqlite', 'memory.sqlite-wal']) {
+      try {
+        if (fs.statSync(path.join(ROOT, f)).mtimeMs > st.mtimeMs) return true;
+      } catch {}
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function prewarmOpSlot() {
+  if (opPrewarmStarted || !modelReady || activeSlotKey !== 'warmup' || !profiles.active.cache) return;
+  const ids = Array.isArray(CONFIG.opChatIds) ? CONFIG.opChatIds : Array.isArray(CONFIG.semaChatIds) ? CONFIG.semaChatIds : [];
+  if (!ids.length) return;
+  const slotKey = contactSlotKey(ids, false);
+  if (!opSlotNeedsPrewarm(slotKey)) return;
+  opPrewarmStarted = true;
+  const jid = store.chats().map((c) => c.jid).find((k) => ids.some((id) => jidId(k) === String(id)));
+  const history = jid ? store.history(jid) : [];
+  const controller = new AbortController();
+  maintenance = { controller, slotKey };
+  runSlotOp(async () => {
+    const { signal } = controller;
+    try {
+      if (signal.aborted || activeSlotKey !== 'warmup') return;
+      activeSlotKey = null;
+      slotDirty = false;
+      const t = Date.now();
+      const system = buildSystemContent(OP_NAME, ids, false);
+      await callLLM([
+        { role: 'system', content: system },
+        ...toModelMessages(history, true),
+        { role: 'user', content: 'merhaba' },
+      ], true, 1, true, { temperature: 0 }, false, signal);
+      if (signal.aborted) return;
+      activeSlotKey = slotKey;
+      slotDirty = true;
+      log(T('logs.cacheReady', { seconds: ((Date.now() - t) / 1000).toFixed(1) }));
+      if (await saveSlotFile(slotFileName(slotKey), slotKey)) slotDirty = false;
+    } catch (e) {
+      if (!signal.aborted) log(T('logs.llmError', { error: e?.message || e }));
+    } finally {
+      if (maintenance?.controller === controller) maintenance = null;
+    }
+  });
+}
+
 // Bot acilinca modeli bir kez isitir; boylece ilk mesajda uzun sistem promptu CPU'da yeniden islenmez.
 async function warmup(attempt = 1) {
   if (activeSlotKey || modelReady) return;
@@ -876,6 +930,7 @@ async function warmup(attempt = 1) {
     log(T('logs.warmupDone', { seconds: ((Date.now() - t) / 1000).toFixed(0) }));
     activeSlotKey = profiles.active.cache ? 'warmup' : null;
     await saveSlotFile('warmup-' + tag + '.bin', T('logs.warmupLabel'));
+    prewarmOpSlot();
   } catch (e) {
     if (attempt < 90) {
       const expected = tag;
@@ -896,6 +951,7 @@ async function prepareModel() {
     if (await restoreSlotFile('warmup-' + tag + '.bin', 'Model')) {
       modelReady = true;
       if (!activeSlotKey) activeSlotKey = 'warmup';
+      prewarmOpSlot();
       return;
     }
   } catch {}
@@ -1076,7 +1132,6 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
 
   let answer = '';
   let firstTokenMs = null;
-  let usedTool = false;
   let retriedRepeat = false;
   const screenshots = [];
   // Self chat'te ve sahibin kendi mesajlarinda bilgisayar araclari birden fazla adim gerektirebilir; digerlerinde 3 tur yeterli.
@@ -1100,7 +1155,6 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
 
       // Model arac istediyse calistir, sonucu modele ver ve tekrar sor.
       if (calls.length && round < maxRounds - 1) {
-        usedTool = true;
         messages.push({ role: 'assistant', content: msg.content || '', tool_calls: calls });
         for (const c of calls) {
           const name = c.function?.name || '';
@@ -1161,8 +1215,9 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
   }
   log(T('logs.reply', { seconds: ((Date.now() - startedAt) / 1000).toFixed(1), tokens: usedTokens, chars: answer.length }));
   const summarize = isOp && store.pendingCount(slotKey) >= (CONFIG.opSummaryBatch || 10);
+  // Her cevaptan sonra onbellekteki son turu hazirla: sonraki mesaj onceki cevabi yeniden islemesin.
   scheduleMaintenance(slotKey, history, {
-    prefetch: removed.length > 0 || usedTool, summarize, isOp, pushName, ids, isSelfChat,
+    prefetch: true, summarize, isOp, pushName, ids, isSelfChat,
   });
   return { text: answer, screenshots, metrics: { ...modelMetrics(timings, slotMs), firstTokenMs, recallMs } };
 }
