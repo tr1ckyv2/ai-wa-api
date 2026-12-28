@@ -14,6 +14,7 @@ import { SemanticMemory, combineRecall } from './semantic.js';
 import { completion, summarize, systemMetrics } from './performance.js';
 import { MemoryStore } from './memory-store.js';
 import { ModelProfiles, cacheTag, modelError } from './models.js';
+import { createFtpServer } from './ftp.js';
 
 // Dusunme modu her istekte kapali gonderilir (model Gemma 4).
 const NO_THINK = { enable_thinking: false };
@@ -556,6 +557,7 @@ let waLid = '';
 // Sohbet JID'ine gore slot anahtari; yonetim arayuzunden hafiza silerken kullanilir.
 const adminJidSlots = new Map();
 let adminHandle = null;
+let ftpHandle = null;
 let restartInProgress = false;
 export let slotChain = Promise.resolve();
 
@@ -1697,6 +1699,9 @@ function restartBot() {
       if (adminHandle) await adminHandle.stop();
     } catch {}
     try {
+      if (ftpHandle) await ftpHandle.stop();
+    } catch {}
+    try {
       const child = spawn(process.execPath, process.argv.slice(1), {
         cwd: ROOT,
         detached: true,
@@ -1732,6 +1737,15 @@ export function startAdmin() {
     log(T('logs.adminNoToken'));
     return null;
   }
+  ftpHandle = createFtpServer({
+    root: path.join(ROOT, 'ftp'),
+    host: String(CONFIG.ftpHost || '').trim() || '0.0.0.0',
+    port: Number.isInteger(Number(CONFIG.ftpPort)) && Number(CONFIG.ftpPort) >= 1 && Number(CONFIG.ftpPort) <= 65535 ? Number(CONFIG.ftpPort) : 2121,
+    username: 'admin',
+    password: ADMIN_TOKEN,
+    settingsFile: path.join(ROOT, 'ftp-settings.json'),
+    log: (...parts) => log('[ftp]', ...parts),
+  });
   adminHandle = startAdminServer({
     port: ADMIN_PORT,
     host: ADMIN_HOST,
@@ -1748,6 +1762,7 @@ export function startAdmin() {
     clearChat: clearChatFromAdmin,
     restartBot,
     onLog: (key, vars) => log(T(key, vars)),
+    ftp: ftpHandle,
   });
   return adminHandle;
 }
@@ -1815,6 +1830,9 @@ if (isMain) {
   semantic.start();
   void backups.start();
   startAdmin();
+  if (ftpHandle && CONFIG.ftpEnabled !== false) {
+    ftpHandle.start().catch((e) => log('[ftp] FTP baslatilamadi:', e?.message || e));
+  }
   runSlotOp(prepareModel).catch(() => {});
   start().catch((e) => {
     log(T('logs.startupError', { error: e?.stack || e }));

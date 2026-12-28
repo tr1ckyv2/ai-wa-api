@@ -306,6 +306,68 @@ const PAGE = `<!doctype html>
     #login { margin:6vh auto; }
   }
   .hidden { display: none !important; }
+  #ftp-note { min-height: 1.2em; }
+  .ftp-heading { margin-bottom: 10px; }
+  .ftp-head-actions { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+  .ftp-window { border:1px solid #cbd5e1; border-radius:8px; overflow:hidden; background:#fff; box-shadow:0 2px 8px rgba(15,23,42,.08); }
+  .ftp-toolbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; background:#f1f5f9; border-bottom:1px solid #d5dde7; }
+  .ftp-nav { display:flex; gap:4px; flex:none; }
+  .ftp-tool { width:34px; height:32px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:6px; background:#fff; border:1px solid #cbd5e1; color:#334155; }
+  .ftp-tool:hover:not(:disabled) { background:#e2e8f0; }
+  .ftp-tool svg { width:17px; height:17px; display:block; }
+  .ftp-breadcrumb { flex:1 1 260px; min-width:0; min-height:34px; display:flex; align-items:center; gap:2px; flex-wrap:wrap; background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:3px 6px; font-size:13px; }
+  .ftp-crumb { display:inline-flex; align-items:center; gap:4px; border:0; background:transparent; padding:3px 6px; border-radius:4px; color:#1e293b; font:inherit; cursor:pointer; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ftp-crumb:hover { background:#e0ecff; }
+  .ftp-crumb.current { font-weight:600; background:#eef4ff; }
+  .ftp-crumb svg { width:15px; height:15px; flex:none; }
+  .ftp-crumb-sep { color:#94a3b8; font-size:13px; user-select:none; }
+  .ftp-toolbar-actions { display:flex; gap:6px; flex-wrap:wrap; margin-left:auto; }
+  .ftp-main { display:grid; grid-template-columns:230px minmax(0,1fr); min-height:420px; height:58vh; max-height:620px; }
+  .ftp-sidebar { display:flex; flex-direction:column; min-height:0; border-right:1px solid #d5dde7; background:#f8fafc; padding:8px 6px; overflow:hidden; }
+  .ftp-sidebar-title { font-size:11px; text-transform:uppercase; letter-spacing:.06em; font-weight:700; color:#64748b; padding:2px 6px 6px; }
+  .ftp-tree { flex:1; min-height:90px; overflow:auto; font-size:13px; }
+  .ftp-tree-root-btn, .ftp-tree-label { display:inline-flex; align-items:center; gap:6px; border:0; background:transparent; font:inherit; color:#1e293b; cursor:pointer; border-radius:4px; padding:4px 6px; text-align:left; max-width:100%; }
+  .ftp-tree-root-btn { width:100%; font-weight:600; }
+  .ftp-tree-root-btn:hover, .ftp-tree-label:hover { background:#e2ecf9; }
+  .ftp-tree-root-btn.active, .ftp-tree-label.active { background:#cfe3ff; }
+  .ftp-tree-row { display:flex; align-items:center; min-width:0; }
+  .ftp-tree-toggle { width:20px; height:24px; flex:none; padding:0; display:inline-flex; align-items:center; justify-content:center; border:0; background:transparent; color:#64748b; cursor:pointer; border-radius:4px; }
+  .ftp-tree-toggle:hover { background:#e2e8f0; }
+  .ftp-tree-toggle svg { width:13px; height:13px; }
+  .ftp-tree-toggle-placeholder { width:20px; flex:none; }
+  .ftp-tree-label { flex:1; min-width:0; padding-left:2px; }
+  .ftp-tree-root-btn svg, .ftp-tree-label svg { width:17px; height:17px; flex:none; }
+  .ftp-tree-text { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ftp-status { flex:none; max-height:145px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px; line-height:1.45; color:#54657a; border-top:1px solid #dbe4ee; padding:8px 6px 2px; margin-top:6px; }
+  .ftp-content { position:relative; min-width:0; min-height:0; overflow:auto; padding:10px; background:#fff; }
+  .ftp-content.dragover { outline:2px dashed #2563eb; outline-offset:-6px; background:#eff6ff; }
+  .ftp-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(112px,1fr)); gap:4px; align-content:start; }
+  .ftp-item { display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 4px 7px; border:1px solid transparent; border-radius:6px; text-align:center; user-select:none; cursor:default; min-width:0; min-height:104px; }
+  .ftp-item:hover { background:#edf5ff; border-color:#cfe0f5; }
+  .ftp-item.selected { background:#d8e9ff; border-color:#7eb0ee; }
+  .ftp-item:focus-visible { outline:2px solid #2563eb; outline-offset:-2px; }
+  .ftp-icon { width:46px; height:46px; display:flex; align-items:center; justify-content:center; flex:none; }
+  .ftp-icon svg { width:46px; height:46px; display:block; filter:drop-shadow(0 1px 1px rgba(15,23,42,.12)); }
+  .ftp-name { font-size:12px; line-height:1.25; color:#0f172a; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; max-width:100%; }
+  .ftp-meta { font-size:10.5px; line-height:1.25; color:#64748b; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+  .ftp-empty { height:100%; min-height:300px; display:flex; align-items:center; justify-content:center; color:#64748b; font-size:14px; }
+  .ftp-error-state { color:#b42318; text-align:center; line-height:1.55; padding:24px; flex-direction:column; gap:8px; }
+  .ftp-drop-overlay { position:absolute; inset:8px; display:flex; align-items:center; justify-content:center; background:rgba(239,246,255,.92); border:2px dashed #2563eb; border-radius:8px; color:#1d4ed8; font-weight:600; pointer-events:none; z-index:2; }
+  .ftp-statusbar { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:5px 10px; border-top:1px solid #d5dde7; background:#f8fafc; font-size:12px; color:#475569; min-height:30px; }
+  .ftp-statusbar #ftp-selection { flex:1; text-align:right; overflow-wrap:anywhere; }
+  .ftp-statusbar #ftp-path { color:#64748b; font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:11px; }
+  .ftp-context { position:fixed; z-index:9999; min-width:190px; padding:4px; background:#fff; border:1px solid #cbd5e1; border-radius:8px; box-shadow:0 8px 24px rgba(15,23,42,.18); }
+  .ftp-context button { display:block; width:100%; text-align:left; border:0; background:transparent; padding:7px 10px; border-radius:5px; font:inherit; font-size:13px; color:#1e293b; cursor:pointer; }
+  .ftp-context button:hover { background:#e8f1ff; }
+  .ftp-context button.danger { color:#b42318; }
+  .ftp-context button.danger:hover { background:#fff1f0; }
+  @media (max-width:760px) {
+    .ftp-main { grid-template-columns:1fr; height:auto; max-height:none; }
+    .ftp-sidebar { max-height:210px; border-right:0; border-bottom:1px solid #d5dde7; }
+    .ftp-content { min-height:320px; max-height:60vh; }
+    .ftp-toolbar-actions { margin-left:0; }
+    .ftp-statusbar #ftp-selection { text-align:left; }
+  }
 </style>
 </head>
 <body>
@@ -343,6 +405,7 @@ const PAGE = `<!doctype html>
       <button type="button" data-tab="models" data-i18n="models">Models</button>
       <button type="button" data-tab="backups" data-i18n="backups">Backups</button>
       <button type="button" data-tab="logs" data-i18n="tabLogs">Logs</button>
+      <button type="button" data-tab="ftp" data-i18n="tabFtp">FTP</button>
       <button type="button" data-tab="settings" data-i18n="tabSettings">Settings</button>
     </nav>
     <p id="restart-status" class="muted"></p>
@@ -440,6 +503,53 @@ const PAGE = `<!doctype html>
       <pre id="logs-output"></pre>
     </div>
 
+    <div id="view-ftp" class="hidden">
+      <div class="spread ftp-heading">
+        <h2 data-i18n="ftpTitle">FTP</h2>
+        <div class="ftp-head-actions">
+          <label class="check"><input type="checkbox" id="ftp-auto-run"> <span data-i18n="ftpAutoRun"></span></label>
+          <label class="check"><input type="checkbox" id="ftp-trusted"> <span data-i18n="ftpTrusted"></span></label>
+        </div>
+      </div>
+      <p class="notice muted" data-i18n="ftpHint"></p>
+      <div class="ftp-window">
+        <div class="ftp-toolbar">
+          <div class="ftp-nav">
+            <button type="button" id="ftp-back" class="ftp-tool" data-i18n-title="ftpBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <button type="button" id="ftp-forward" class="ftp-tool" data-i18n-title="ftpForward" aria-label="Forward"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button>
+            <button type="button" id="ftp-up" class="ftp-tool" data-i18n-title="ftpUp" aria-label="Up"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+            <button type="button" id="ftp-refresh" class="ftp-tool" data-i18n-title="ftpRefresh" aria-label="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.4 6"/><path d="M20 4v7h-7"/></svg></button>
+          </div>
+          <nav id="ftp-breadcrumb" class="ftp-breadcrumb" data-i18n-aria="ftpAddressTitle" aria-label="Address"></nav>
+          <div class="ftp-toolbar-actions">
+            <button type="button" id="ftp-new-folder" class="small" data-i18n="ftpNewFolder"></button>
+            <button type="button" id="ftp-upload" class="small primary" data-i18n="ftpUpload"></button>
+            <input type="file" id="ftp-file" class="hidden" multiple>
+          </div>
+        </div>
+        <div class="ftp-main">
+          <aside class="ftp-sidebar">
+            <div class="ftp-sidebar-title" data-i18n="ftpSidebarTitle"></div>
+            <div id="ftp-tree" class="ftp-tree"></div>
+            <div id="ftp-status" class="ftp-status"></div>
+          </aside>
+          <section class="ftp-content" id="ftp-dropzone">
+            <div id="ftp-list" class="ftp-grid" role="listbox" data-i18n-aria="ftpFilesTitle" aria-label="Files"></div>
+            <div id="ftp-empty" class="ftp-empty hidden" data-i18n="ftpNoFiles"></div>
+            <div id="ftp-error" class="ftp-empty ftp-error-state hidden"></div>
+            <div id="ftp-drop-overlay" class="ftp-drop-overlay hidden" data-i18n="ftpDropHint"></div>
+          </section>
+        </div>
+        <div class="ftp-statusbar">
+          <span id="ftp-count"></span>
+          <span id="ftp-path"></span>
+          <span id="ftp-selection"></span>
+        </div>
+      </div>
+      <p id="ftp-note" class="muted"></p>
+      <div id="ftp-context" class="ftp-context hidden" role="menu"></div>
+    </div>
+
     <div id="view-settings" class="hidden">
       <h2 data-i18n="settingsTitle">Settings</h2>
       <p class="muted" data-i18n-html="settingsHint">Edit <code>config.json</code> and save. A backup is written to <code>config.json.bak</code>. Then click <strong>Restart bot</strong> at the top to apply changes.</p>
@@ -468,6 +578,16 @@ const PAGE = `<!doctype html>
   var restartStatusState = null;
   var chatsNoteState = null;
   var settingsMsgState = null;
+  var NL = String.fromCharCode(10);
+  var ftpPath = '/';
+  var ftpEntries = [];
+  var ftpSelectedPath = '';
+  var ftpDirError = '';
+  var ftpHistory = ['/'];
+  var ftpHistoryIndex = 0;
+  var ftpTreeChildren = {};
+  var ftpTreeExpanded = { '/': true };
+  var ftpContextTarget = null;
 
   var STRINGS = {
     en: {
@@ -610,6 +730,71 @@ const PAGE = `<!doctype html>
       clearConfirmNote: 'Click "Confirm delete" again to delete the memory and archive of {jid}.',
       cleared: 'Memory and archive deleted for {jid}.',
       couldNotClear: 'Could not clear: {error}',
+      tabFtp: 'FTP',
+      ftpTitle: 'FTP File Explorer',
+      ftpHint: 'FTP root shows all local drives. Browsing and FTP have full read/write access to every drive with the bot account (Administrator). FTP is plain text and gives full file access; use it on a trusted local network only.',
+      ftpRefresh: 'Refresh',
+      ftpBack: 'Back',
+      ftpForward: 'Forward',
+      ftpNewFolder: 'New folder',
+      ftpSidebarTitle: 'Folders',
+      ftpAddressTitle: 'Address',
+      ftpFilesTitle: 'Files',
+      ftpRootName: 'This PC',
+      ftpAllDrives: 'All drives',
+      ftpTypeDrive: 'Drive',
+      ftpDriveFree: '{free} free of {total}',
+      ftpAccessDenied: 'This folder cannot be opened (access denied or not found).',
+      ftpDropHint: 'Drop files here to upload',
+      ftpCount: '{n} items',
+      ftpNewFolderPrompt: 'New folder name:',
+      ftpNewFolderDefault: 'New folder',
+      ftpFolderCreated: 'Folder created: {name}',
+      ftpRename: 'Rename',
+      ftpRenamePrompt: 'New name for {name}:',
+      ftpRenamed: 'Renamed: {name}',
+      ftpFolderDeleteConfirm: 'Delete folder {name} and all its contents?',
+      ftpRunConfirm: 'Run {name} as {mode}?',
+      ftpUploading: 'Uploading {name} ({i}/{n})…',
+      ftpUploadedMany: '{n} files uploaded.',
+      ftpTypeFolder: 'Folder',
+      ftpTypeFile: 'File',
+      ftpTypeApp: 'Application',
+      ftpTypeImage: 'Image',
+      ftpTypeArchive: 'Archive',
+      ftpTypeMedia: 'Media',
+      ftpTypeText: 'Text',
+      ftpExpand: 'Expand',
+      ftpCollapse: 'Collapse',
+      ftpAutoRun: 'Auto-run uploaded executables',
+      ftpTrusted: 'Run with TrustedInstaller',
+      ftpUp: 'Up',
+      ftpUpload: 'Upload files',
+      ftpColName: 'Name',
+      ftpColSize: 'Size',
+      ftpColDate: 'Modified',
+      ftpColActions: 'Actions',
+      ftpOpen: 'Open',
+      ftpRun: 'Run',
+      ftpDownload: 'Download',
+      ftpDelete: 'Delete',
+      ftpDeleteConfirm: 'Delete {name}?',
+      ftpDeleted: '{name} deleted.',
+      ftpStatusOn: 'FTP is running',
+      ftpStatusOff: 'FTP is not running',
+      ftpAddress: 'Address',
+      ftpUser: 'User',
+      ftpPass: 'Password',
+      ftpPassHint: 'panel adminToken',
+      ftpRoot: 'Folder',
+      ftpNoFiles: 'This folder is empty.',
+      ftpNoFile: 'Choose a file first.',
+      ftpUploaded: '{name} uploaded.',
+      ftpAutoRunStarted: 'Auto-run started: {name}',
+      ftpRunStarted: 'Started: {name}',
+      ftpSettingsSaved: 'FTP settings saved.',
+      ftpError: 'FTP error: {error}',
+      ftpWorking: 'Working…',
       ...${JSON.stringify(ADMIN_MESSAGES.en)}
     },
     tr: {
@@ -752,6 +937,71 @@ const PAGE = `<!doctype html>
       clearConfirmNote: '{jid} sohbetinin hafızasını ve arşivini silmek için "Silmeyi onayla" düğmesine tekrar bas.',
       cleared: '{jid} için hafıza ve arşiv silindi.',
       couldNotClear: 'Silinemedi: {error}',
+      tabFtp: 'FTP',
+      ftpTitle: 'FTP Dosya Gezgini',
+      ftpHint: 'FTP kökü bilgisayardaki tüm diskleri gösterir. Gezgin ve FTP, bot hesabının (Administrator) yetkileriyle tüm disklere tam okuma/yazma erişimi verir. FTP şifresizdir ve tüm dosyalara erişim sağlar; yalnızca güvendiğin yerel ağda kullan.',
+      ftpRefresh: 'Yenile',
+      ftpBack: 'Geri',
+      ftpForward: 'İleri',
+      ftpNewFolder: 'Yeni klasör',
+      ftpSidebarTitle: 'Klasörler',
+      ftpAddressTitle: 'Adres',
+      ftpFilesTitle: 'Dosyalar',
+      ftpRootName: 'Bu Bilgisayar',
+      ftpAllDrives: 'Tüm diskler',
+      ftpTypeDrive: 'Disk',
+      ftpDriveFree: '{total} içinden {free} boş',
+      ftpAccessDenied: 'Bu klasör açılamıyor (erişim reddedildi veya klasör bulunamadı).',
+      ftpDropHint: 'Yüklemek için dosyaları buraya bırakın',
+      ftpCount: '{n} öğe',
+      ftpNewFolderPrompt: 'Yeni klasör adı:',
+      ftpNewFolderDefault: 'Yeni klasör',
+      ftpFolderCreated: 'Klasör oluşturuldu: {name}',
+      ftpRename: 'Yeniden adlandır',
+      ftpRenamePrompt: '{name} için yeni ad:',
+      ftpRenamed: 'Yeniden adlandırıldı: {name}',
+      ftpFolderDeleteConfirm: '{name} klasörü ve içindekiler silinsin mi?',
+      ftpRunConfirm: '{name} {mode} yetkisiyle çalıştırılsın mı?',
+      ftpUploading: 'Yükleniyor: {name} ({i}/{n})…',
+      ftpUploadedMany: '{n} dosya yüklendi.',
+      ftpTypeFolder: 'Klasör',
+      ftpTypeFile: 'Dosya',
+      ftpTypeApp: 'Uygulama',
+      ftpTypeImage: 'Resim',
+      ftpTypeArchive: 'Arşiv',
+      ftpTypeMedia: 'Medya',
+      ftpTypeText: 'Metin',
+      ftpExpand: 'Genişlet',
+      ftpCollapse: 'Daralt',
+      ftpAutoRun: 'Yüklenen çalıştırılabilir dosyaları otomatik çalıştır',
+      ftpTrusted: 'TrustedInstaller yetkisiyle çalıştır',
+      ftpUp: 'Üst klasör',
+      ftpUpload: 'Dosya yükle',
+      ftpColName: 'Ad',
+      ftpColSize: 'Boyut',
+      ftpColDate: 'Değiştirme',
+      ftpColActions: 'İşlemler',
+      ftpOpen: 'Aç',
+      ftpRun: 'Çalıştır',
+      ftpDownload: 'İndir',
+      ftpDelete: 'Sil',
+      ftpDeleteConfirm: '{name} silinsin mi?',
+      ftpDeleted: '{name} silindi.',
+      ftpStatusOn: 'FTP açık',
+      ftpStatusOff: 'FTP kapalı',
+      ftpAddress: 'Adres',
+      ftpUser: 'Kullanıcı',
+      ftpPass: 'Şifre',
+      ftpPassHint: 'panel adminToken',
+      ftpRoot: 'Klasör',
+      ftpNoFiles: 'Bu klasör boş.',
+      ftpNoFile: 'Önce bir dosya seçin.',
+      ftpUploaded: '{name} yüklendi.',
+      ftpAutoRunStarted: 'Otomatik çalıştırıldı: {name}',
+      ftpRunStarted: 'Çalıştırıldı: {name}',
+      ftpSettingsSaved: 'FTP ayarları kaydedildi.',
+      ftpError: 'FTP hatası: {error}',
+      ftpWorking: 'İşlem sürüyor…',
       ...${JSON.stringify(ADMIN_MESSAGES.tr)}
     }
   };
@@ -824,6 +1074,14 @@ const PAGE = `<!doctype html>
     Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-placeholder]'), function (el) {
       el.setAttribute('placeholder', t(el.getAttribute('data-i18n-placeholder')));
     });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-title]'), function (el) {
+      var title = t(el.getAttribute('data-i18n-title'));
+      el.title = title;
+      el.setAttribute('aria-label', title);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-aria]'), function (el) {
+      el.setAttribute('aria-label', t(el.getAttribute('data-i18n-aria')));
+    });
     $('lang').value = lang;
     $('lang').setAttribute('aria-label', t('language'));
   }
@@ -837,6 +1095,7 @@ const PAGE = `<!doctype html>
     if (settingsMsgState) renderSettingsMessage();
     if (token && currentTab === 'models') refreshModels();
     if (token && currentTab === 'memory') openMemory();
+    if (token && currentTab === 'ftp') openFtp();
     clearArmedJid = null;
     refreshCurrent();
   }
@@ -1210,6 +1469,507 @@ const PAGE = `<!doctype html>
     }
   }
 
+  function setFtpNote(key, vars, error) {
+    var note = $('ftp-note');
+    note.textContent = error ? t('ftpError', { error: formatError(errorInfo(error)) }) : (key ? t(key, vars || {}) : '');
+    note.className = error ? 'error' : 'muted';
+  }
+
+  var FTP_ICONS = {
+    pc: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.8" fill="#e8f0fe" stroke="#4b7bb5" stroke-width="1.3"/><rect x="5" y="6" width="14" height="8" rx="1" fill="#60a5fa"/><path d="M9 20h6M12 16v4" stroke="#4b7bb5" stroke-width="1.4" stroke-linecap="round"/></svg>',
+    drive: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="7" width="19" height="10" rx="2" fill="#e5edf7" stroke="#64748b" stroke-width="1.3"/><rect x="5" y="10" width="8" height="1.6" rx=".8" fill="#94a3b8"/><circle cx="18.2" cy="12.8" r="1.1" fill="#22c55e"/><path d="M7 19h10" stroke="#64748b" stroke-width="1.4" stroke-linecap="round"/></svg>',
+    folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" fill="#f8c64a" stroke="#c9961a" stroke-width="1.3"/><path d="M3 9h18" stroke="#e0ad2b" stroke-width="1.2"/></svg>',
+    file: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2.5h8l4 4V21a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 21V2.5Z" fill="#ffffff" stroke="#8da2b8" stroke-width="1.2"/><path d="M14 2.5v4h4" fill="none" stroke="#8da2b8" stroke-width="1.2"/></svg>',
+    exe: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2.5h8l4 4V21a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 21V2.5Z" fill="#eaf2ff" stroke="#6d9bd8" stroke-width="1.2"/><path d="M14 2.5v4h4" fill="none" stroke="#6d9bd8" stroke-width="1.2"/><rect x="8" y="11" width="8" height="6" rx="1.2" fill="#2563eb"/><path d="M10 14h4" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    image: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2.5h8l4 4V21a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 21V2.5Z" fill="#eefaf2" stroke="#7cc49a" stroke-width="1.2"/><path d="M14 2.5v4h4" fill="none" stroke="#7cc49a" stroke-width="1.2"/><circle cx="10" cy="14" r="1.3" fill="#f6b73c"/><path d="M8 19l2.5-3 2 2.2 1.5-1.7L16 19" fill="none" stroke="#3a9a63" stroke-width="1.3" stroke-linejoin="round"/></svg>',
+    archive: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2.5h8l4 4V21a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 21V2.5Z" fill="#fff7e8" stroke="#d6a55b" stroke-width="1.2"/><path d="M14 2.5v4h4" fill="none" stroke="#d6a55b" stroke-width="1.2"/><path d="M11 9v1.5m0 2V14m0 2v1.5" stroke="#c27a1a" stroke-width="1.6" stroke-linecap="round"/><rect x="9.5" y="17.5" width="3" height="2.5" rx=".6" fill="#c27a1a"/></svg>',
+    media: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2.5h8l4 4V21a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 21V2.5Z" fill="#f5efff" stroke="#a78bd6" stroke-width="1.2"/><path d="M14 2.5v4h4" fill="none" stroke="#a78bd6" stroke-width="1.2"/><path d="M10 12.5l5 3-5 3v-6Z" fill="#7c3aed"/></svg>',
+    text: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2.5h8l4 4V21a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 21V2.5Z" fill="#f4f8fc" stroke="#8da2b8" stroke-width="1.2"/><path d="M14 2.5v4h4" fill="none" stroke="#8da2b8" stroke-width="1.2"/><path d="M9 12h6M9 15h6M9 18h4" stroke="#64748b" stroke-width="1.3" stroke-linecap="round"/></svg>'
+  };
+  var FTP_CHEVRON_RIGHT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+  var FTP_CHEVRON_DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+  var FTP_FOLDER_SMALL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" fill="#f8c64a" stroke="#c9961a" stroke-width="1.3"/></svg>';
+  var FTP_HOME_SMALL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>';
+
+  function ftpExt(name) {
+    var value = String(name || '');
+    var dot = value.lastIndexOf('.');
+    return dot > 0 ? value.slice(dot).toLowerCase() : '';
+  }
+
+  function formatFtpBytes(value) {
+    var n = Number(value) || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+    if (n < 1099511627776) return (n / 1073741824).toFixed(1) + ' GB';
+    return (n / 1099511627776).toFixed(1) + ' TB';
+  }
+
+  function ftpItemKind(item) {
+    if (item.drive) return { label: t('ftpTypeDrive'), icon: FTP_ICONS.drive };
+    if (item.dir) return { label: t('ftpTypeFolder'), icon: FTP_ICONS.folder };
+    var ext = ftpExt(item.name);
+    if (item.executable) return { label: t('ftpTypeApp'), icon: FTP_ICONS.exe };
+    if (['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.ico'].indexOf(ext) >= 0) return { label: t('ftpTypeImage'), icon: FTP_ICONS.image };
+    if (['.zip', '.rar', '.7z', '.tar', '.gz', '.bz2', '.xz', '.iso'].indexOf(ext) >= 0) return { label: t('ftpTypeArchive'), icon: FTP_ICONS.archive };
+    if (['.mp3', '.wav', '.ogg', '.flac', '.aac', '.mp4', '.mkv', '.avi', '.mov', '.webm'].indexOf(ext) >= 0) return { label: t('ftpTypeMedia'), icon: FTP_ICONS.media };
+    if (['.txt', '.md', '.log', '.json', '.js', '.mjs', '.ts', '.html', '.htm', '.css', '.xml', '.yml', '.yaml', '.csv', '.ini', '.cfg', '.conf'].indexOf(ext) >= 0) return { label: t('ftpTypeText'), icon: FTP_ICONS.text };
+    return { label: t('ftpTypeFile'), icon: FTP_ICONS.file };
+  }
+
+  function ftpFormatDate(value) {
+    if (!value) return '';
+    try {
+      return new Date(value).toLocaleString(lang === 'tr' ? 'tr-TR' : 'en-US', { year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    } catch (e) { return ''; }
+  }
+
+  function findFtpEntry(path) {
+    for (var i = 0; i < ftpEntries.length; i++) if (ftpEntries[i].path === path) return ftpEntries[i];
+    return null;
+  }
+
+  function normalizeFtpPath(path) {
+    var parts = String(path || '').split('/').filter(Boolean);
+    return '/' + parts.join('/');
+  }
+
+  function ftpCurrentBase() {
+    var base = ftpPath;
+    while (base.length > 1 && base.slice(-1) === '/') base = base.slice(0, -1);
+    return base === '/' ? '' : base;
+  }
+
+  function updateFtpToolbar() {
+    var atRoot = ftpPath === '/';
+    $('ftp-back').disabled = ftpHistoryIndex <= 0;
+    $('ftp-forward').disabled = ftpHistoryIndex >= ftpHistory.length - 1;
+    $('ftp-up').disabled = atRoot;
+    $('ftp-new-folder').disabled = atRoot;
+    $('ftp-upload').disabled = atRoot;
+    $('ftp-path').textContent = ftpPath;
+  }
+
+  function renderFtpBreadcrumb() {
+    var parts = ftpPath.split('/').filter(Boolean);
+    var html = '<button type="button" class="ftp-crumb' + (ftpPath === '/' ? ' current' : '') + '" data-ftp-crumb="/">' + FTP_HOME_SMALL + '<span>' + esc(t('ftpRootName')) + '</span></button>';
+    var current = '';
+    parts.forEach(function (part, index) {
+      current += '/' + part;
+      html += '<span class="ftp-crumb-sep">›</span><button type="button" class="ftp-crumb' + (index === parts.length - 1 ? ' current' : '') + '" data-ftp-crumb="' + esc(current) + '" title="' + esc(current) + '">' + esc(part) + '</button>';
+    });
+    $('ftp-breadcrumb').innerHTML = html;
+  }
+
+  function renderFtpStatus(data) {
+    var lines = [];
+    lines.push((data.running ? t('ftpStatusOn') : t('ftpStatusOff')) + (data.error ? ' (' + data.error + ')' : ''));
+    if (data.addresses && data.addresses.length) lines.push(t('ftpAddress') + ': ' + data.addresses.join(', '));
+    lines.push(t('ftpUser') + ': ' + data.username + ' · ' + t('ftpPass') + ': ' + t('ftpPassHint'));
+    lines.push(t('ftpRoot') + ': / (' + t('ftpAllDrives') + ')');
+    $('ftp-status').textContent = lines.join(NL);
+  }
+
+  function updateFtpSelection() {
+    var item = findFtpEntry(ftpSelectedPath);
+    var el = $('ftp-selection');
+    if (!item) { el.textContent = ''; return; }
+    var parts = [item.name, item.dir ? t('ftpTypeFolder') : (item.sizeLabel || '')];
+    var when = ftpFormatDate(item.modified);
+    if (when) parts.push(when);
+    el.textContent = parts.join(' · ');
+  }
+
+  function setFtpSelected(path) {
+    ftpSelectedPath = path || '';
+    Array.prototype.forEach.call(document.querySelectorAll('#ftp-list .ftp-item'), function (el) {
+      var on = el.getAttribute('data-ftp-entry') === ftpSelectedPath;
+      el.classList.toggle('selected', on);
+      el.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    updateFtpSelection();
+  }
+
+  function renderFtpFiles() {
+    var list = $('ftp-list');
+    var empty = $('ftp-empty');
+    var errorBox = $('ftp-error');
+    var entries = ftpEntries || [];
+    $('ftp-count').textContent = t('ftpCount', { n: entries.length });
+    if (ftpDirError) {
+      list.innerHTML = '';
+      list.classList.add('hidden');
+      empty.classList.add('hidden');
+      errorBox.textContent = t('ftpAccessDenied') + (ftpDirError ? ' (' + ftpDirError + ')' : '');
+      errorBox.classList.remove('hidden');
+      updateFtpSelection();
+      return;
+    }
+    errorBox.classList.add('hidden');
+    if (!entries.length) {
+      list.innerHTML = '';
+      list.classList.add('hidden');
+      empty.classList.remove('hidden');
+      updateFtpSelection();
+      return;
+    }
+    empty.classList.add('hidden');
+    list.classList.remove('hidden');
+    list.innerHTML = entries.map(function (item) {
+      var kind = ftpItemKind(item);
+      var when = ftpFormatDate(item.modified);
+      var meta;
+      if (item.drive && item.freeBytes != null && item.totalBytes) {
+        meta = t('ftpDriveFree', { free: formatFtpBytes(item.freeBytes), total: formatFtpBytes(item.totalBytes) });
+      } else if (item.dir) {
+        meta = when || kind.label;
+      } else {
+        meta = (item.sizeLabel || '') + (when ? ' · ' + when : '');
+      }
+      return '<div class="ftp-item' + (item.path === ftpSelectedPath ? ' selected' : '') + '" role="option" aria-selected="' + (item.path === ftpSelectedPath ? 'true' : 'false') + '" tabindex="0" data-ftp-entry="' + esc(item.path) + '" title="' + esc(item.name + ' · ' + kind.label) + '"><div class="ftp-icon">' + kind.icon + '</div><div class="ftp-name">' + esc(item.name) + '</div><div class="ftp-meta">' + esc(meta) + '</div></div>';
+    }).join('');
+    updateFtpSelection();
+  }
+
+  async function fetchFtpTreeChildren(path) {
+    if (Array.isArray(ftpTreeChildren[path])) return ftpTreeChildren[path];
+    var data = await api('/api/ftp/status?path=' + encodeURIComponent(path));
+    var dirs = (data.entries || []).filter(function (item) { return item.dir; });
+    ftpTreeChildren[path] = dirs;
+    return dirs;
+  }
+
+  function renderFtpTree() {
+    var html = '<div class="ftp-tree-root"><button type="button" class="ftp-tree-root-btn' + (ftpPath === '/' ? ' active' : '') + '" data-ftp-tree-open="/">' + FTP_ICONS.pc + '<span class="ftp-tree-text">' + esc(t('ftpRootName')) + '</span></button></div>';
+    function walk(parent, depth) {
+      var children = ftpTreeChildren[parent] || [];
+      children.forEach(function (item) {
+        var expanded = !!ftpTreeExpanded[item.path];
+        var loaded = Array.isArray(ftpTreeChildren[item.path]);
+        var hasChildren = !loaded || ftpTreeChildren[item.path].length > 0;
+        var toggle = '';
+        if (hasChildren) {
+          var label = expanded ? t('ftpCollapse') : t('ftpExpand');
+          toggle = '<button type="button" class="ftp-tree-toggle" data-ftp-tree-toggle="' + esc(item.path) + '" title="' + esc(label) + '" aria-label="' + esc(label) + '">' + (expanded ? FTP_CHEVRON_DOWN : FTP_CHEVRON_RIGHT) + '</button>';
+        } else {
+          toggle = '<span class="ftp-tree-toggle-placeholder"></span>';
+        }
+        html += '<div class="ftp-tree-row">' + toggle + '<button type="button" class="ftp-tree-label' + (item.path === ftpPath ? ' active' : '') + '" style="margin-left:' + (depth * 13) + 'px" data-ftp-tree-open="' + esc(item.path) + '" title="' + esc(item.path) + '">' + (item.drive ? FTP_ICONS.drive : FTP_FOLDER_SMALL) + '<span class="ftp-tree-text">' + esc(item.name) + '</span></button></div>';
+        if (expanded) walk(item.path, depth + 1);
+      });
+    }
+    walk('/', 0);
+    $('ftp-tree').innerHTML = html;
+  }
+
+  async function ensureFtpTreePath(path) {
+    ftpTreeExpanded['/'] = true;
+    try { await fetchFtpTreeChildren('/'); } catch (e) { ftpTreeChildren['/'] = []; }
+    var parts = normalizeFtpPath(path).split('/').filter(Boolean);
+    var current = '';
+    for (var i = 0; i < parts.length; i++) {
+      current += '/' + parts[i];
+      ftpTreeExpanded[current] = true;
+      try { await fetchFtpTreeChildren(current); } catch (e) { ftpTreeChildren[current] = []; }
+    }
+    renderFtpTree();
+  }
+
+  function resetFtpTree() {
+    ftpTreeChildren = {};
+    ftpTreeExpanded = { '/': true };
+  }
+
+  async function toggleFtpTree(path) {
+    if (ftpTreeExpanded[path]) { delete ftpTreeExpanded[path]; renderFtpTree(); return; }
+    ftpTreeExpanded[path] = true;
+    try { await fetchFtpTreeChildren(path); } catch (e) { delete ftpTreeExpanded[path]; setFtpNote(null, {}, e); }
+    renderFtpTree();
+  }
+
+  async function loadFtpDir(path, opts) {
+    opts = opts || {};
+    var target = path || '/';
+    var data;
+    try {
+      data = await api('/api/ftp/status?path=' + encodeURIComponent(target));
+    } catch (e) {
+      setFtpNote(null, {}, e);
+      return false;
+    }
+    ftpPath = data.path || normalizeFtpPath(target);
+    ftpDirError = data.inaccessible ? (data.accessError || ' ') : '';
+    if (opts.history !== false && ftpHistory[ftpHistoryIndex] !== ftpPath) {
+      ftpHistory = ftpHistory.slice(0, ftpHistoryIndex + 1);
+      ftpHistory.push(ftpPath);
+      if (ftpHistory.length > 60) ftpHistory.shift();
+      ftpHistoryIndex = ftpHistory.length - 1;
+    }
+    ftpEntries = data.entries || [];
+    ftpSelectedPath = '';
+    $('ftp-auto-run').checked = !!data.autoRun;
+    $('ftp-trusted').checked = !!data.trusted;
+    renderFtpStatus(data);
+    renderFtpBreadcrumb();
+    updateFtpToolbar();
+    renderFtpFiles();
+    hideFtpContext();
+    try { await ensureFtpTreePath(ftpPath); } catch (e) { renderFtpTree(); }
+    return true;
+  }
+
+  async function openFtp() {
+    resetFtpTree();
+    await loadFtpDir(ftpPath, { history: false });
+  }
+
+  async function refreshFtp() {
+    resetFtpTree();
+    await loadFtpDir(ftpPath, { history: false });
+  }
+
+  async function navigateFtp(path) {
+    hideFtpContext();
+    await loadFtpDir(normalizeFtpPath(path), { history: true });
+  }
+
+  async function ftpGoBack() {
+    if (ftpHistoryIndex <= 0) return;
+    ftpHistoryIndex--;
+    var ok = await loadFtpDir(ftpHistory[ftpHistoryIndex], { history: false });
+    if (!ok) ftpHistoryIndex++;
+  }
+
+  async function ftpGoForward() {
+    if (ftpHistoryIndex >= ftpHistory.length - 1) return;
+    ftpHistoryIndex++;
+    var ok = await loadFtpDir(ftpHistory[ftpHistoryIndex], { history: false });
+    if (!ok) ftpHistoryIndex--;
+  }
+
+  function ftpGoUp() {
+    if (ftpPath === '/') return;
+    var parts = ftpPath.split('/').filter(Boolean);
+    parts.pop();
+    navigateFtp('/' + parts.join('/'));
+  }
+
+  async function saveFtpSettings() {
+    try {
+      await api('/api/ftp/settings', {
+        method: 'POST',
+        body: JSON.stringify({ autoRun: $('ftp-auto-run').checked, trusted: $('ftp-trusted').checked })
+      });
+      setFtpNote('ftpSettingsSaved');
+    } catch (e) {
+      setFtpNote(null, {}, e);
+    }
+  }
+
+  async function uploadFtpFiles(fileList) {
+    var files = Array.prototype.slice.call(fileList || []);
+    if (!files.length) { setFtpNote('ftpNoFile'); return; }
+    var base = ftpCurrentBase();
+    $('ftp-upload').disabled = true;
+    var uploaded = 0;
+    var lastUploadedPath = '';
+    var lastRun = null;
+    var lastError = null;
+    for (var i = 0; i < files.length; i++) {
+      var file = files[i];
+      var target = base + '/' + file.name;
+      setFtpNote('ftpUploading', { name: file.name, i: i + 1, n: files.length });
+      try {
+        var res = await fetch('/api/ftp/file?path=' + encodeURIComponent(target), {
+          method: 'PUT',
+          headers: { 'X-Admin-Token': token, 'X-Admin-Lang': lang, 'Content-Type': 'application/octet-stream' },
+          body: file
+        });
+        if (res.status === 401) { showLogin({ key: 'invalidToken' }); throw new Error('unauthorized'); }
+        var data = {};
+        try { data = await res.json(); } catch (e) { data = { ok: false, error: 'HTTP ' + res.status }; }
+        if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status));
+        uploaded++;
+        lastUploadedPath = data.entry && data.entry.path ? data.entry.path : target;
+        if (data.run) lastRun = data.run;
+      } catch (e) {
+        if (e.message === 'unauthorized') { lastError = null; break; }
+        lastError = e;
+        break;
+      }
+    }
+    $('ftp-upload').disabled = false;
+    if (uploaded > 0) {
+      resetFtpTree();
+      await loadFtpDir(ftpPath, { history: false });
+      setFtpSelected(lastUploadedPath);
+    }
+    if (lastError) setFtpNote(null, {}, lastError);
+    else if (lastRun) {
+      if (lastRun.ok) setFtpNote('ftpAutoRunStarted', { name: lastRun.path || lastUploadedPath || files[uploaded - 1].name });
+      else setFtpNote(null, {}, new Error(lastRun.error || 'run error'));
+    } else if (uploaded > 1) setFtpNote('ftpUploadedMany', { n: uploaded });
+    else if (uploaded === 1) setFtpNote('ftpUploaded', { name: files[0].name });
+  }
+
+  async function createFtpFolder() {
+    if (ftpPath === '/') return;
+    var name = window.prompt(t('ftpNewFolderPrompt'), t('ftpNewFolderDefault'));
+    if (name === null) return;
+    name = name.trim();
+    if (!name) return;
+    var target = ftpCurrentBase() + '/' + name;
+    try {
+      var data = await api('/api/ftp/mkdir', { method: 'POST', body: JSON.stringify({ path: target }) });
+      resetFtpTree();
+      await loadFtpDir(ftpPath, { history: false });
+      setFtpSelected(data.path || target);
+      setFtpNote('ftpFolderCreated', { name: name });
+    } catch (e) {
+      setFtpNote(null, {}, e);
+    }
+  }
+
+  async function renameFtpPath(path) {
+    var item = findFtpEntry(path);
+    var oldName = item ? item.name : (path.split('/').pop() || '');
+    var input = window.prompt(t('ftpRenamePrompt', { name: oldName }), oldName);
+    if (input === null) return;
+    var name = input.trim();
+    if (!name || name === oldName) return;
+    try {
+      var data = await api('/api/ftp/rename', { method: 'POST', body: JSON.stringify({ path: path, name: name }) });
+      if (ftpPath === path || ftpPath.indexOf(path + '/') === 0) ftpPath = (data.path || path) + ftpPath.slice(path.length);
+      resetFtpTree();
+      await loadFtpDir(ftpPath, { history: false });
+      setFtpSelected(data.path || '');
+      setFtpNote('ftpRenamed', { name: name });
+    } catch (e) {
+      setFtpNote(null, {}, e);
+    }
+  }
+
+  async function deleteFtpPath(path, isDir) {
+    var item = findFtpEntry(path);
+    var name = item ? item.name : (path.split('/').pop() || path);
+    var message = isDir ? t('ftpFolderDeleteConfirm', { name: name }) : t('ftpDeleteConfirm', { name: name });
+    if (!window.confirm(message)) return;
+    try {
+      var url = '/api/ftp/file?path=' + encodeURIComponent(path) + (isDir ? '&recursive=1' : '');
+      await api(url, { method: 'DELETE' });
+      if (ftpPath === path || ftpPath.indexOf(path + '/') === 0) {
+        var parts = path.split('/').filter(Boolean);
+        parts.pop();
+        ftpPath = '/' + parts.join('/');
+      }
+      resetFtpTree();
+      await loadFtpDir(ftpPath, { history: false });
+      setFtpNote('ftpDeleted', { name: name });
+    } catch (e) {
+      setFtpNote(null, {}, e);
+    }
+  }
+
+  async function runFtpPath(path) {
+    var item = findFtpEntry(path);
+    var name = item ? item.name : (path.split('/').pop() || path);
+    var mode = $('ftp-trusted').checked ? 'TrustedInstaller' : 'Administrator';
+    if (!window.confirm(t('ftpRunConfirm', { name: name, mode: mode }))) return;
+    try {
+      var data = await api('/api/ftp/run', {
+        method: 'POST',
+        body: JSON.stringify({ path: path, trusted: $('ftp-trusted').checked })
+      });
+      setFtpNote('ftpRunStarted', { name: (data.path || path) + (data.trusted ? ' (TrustedInstaller)' : ' (Administrator)') });
+    } catch (e) {
+      setFtpNote(null, {}, e);
+    }
+  }
+
+  async function downloadFtpPath(path) {
+    try {
+      var res = await fetch('/api/ftp/download?path=' + encodeURIComponent(path), { headers: { 'X-Admin-Token': token } });
+      if (res.status === 401) { showLogin({ key: 'invalidToken' }); return; }
+      if (!res.ok) {
+        var detail = {};
+        try { detail = await res.json(); } catch (e) {}
+        throw new Error(detail.error || ('HTTP ' + res.status));
+      }
+      var blob = await res.blob();
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = path.split('/').pop() || 'download';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+    } catch (e) {
+      setFtpNote(null, {}, e);
+    }
+  }
+
+  function openFtpEntry(path) {
+    var item = findFtpEntry(path);
+    if (!item) return;
+    if (item.dir) navigateFtp(item.path);
+    else if (item.executable) runFtpPath(item.path);
+    else downloadFtpPath(item.path);
+  }
+
+  function hideFtpContext() {
+    var menu = $('ftp-context');
+    if (menu) menu.classList.add('hidden');
+    ftpContextTarget = null;
+  }
+
+  function showFtpContext(ev, item) {
+    ftpContextTarget = item || null;
+    var items = [];
+    if (item) {
+      if (item.drive) {
+        items.push({ action: 'open', label: t('ftpOpen') });
+      } else {
+        if (item.dir) items.push({ action: 'open', label: t('ftpOpen') });
+        else {
+          if (item.executable) items.push({ action: 'run', label: t('ftpRun') });
+          items.push({ action: 'download', label: t('ftpDownload') });
+        }
+        items.push({ action: 'rename', label: t('ftpRename') });
+        items.push({ action: 'delete', label: t('ftpDelete'), danger: true });
+      }
+    } else {
+      if (ftpPath !== '/') {
+        items.push({ action: 'newfolder', label: t('ftpNewFolder') });
+        items.push({ action: 'upload', label: t('ftpUpload') });
+      }
+      items.push({ action: 'refresh', label: t('ftpRefresh') });
+    }
+    var menu = $('ftp-context');
+    menu.innerHTML = items.map(function (entry) {
+      return '<button type="button" role="menuitem" data-ftp-ctx="' + entry.action + '"' + (entry.danger ? ' class="danger"' : '') + '>' + esc(entry.label) + '</button>';
+    }).join('');
+    menu.classList.remove('hidden');
+    var maxX = Math.max(4, window.innerWidth - 210);
+    var maxY = Math.max(4, window.innerHeight - (items.length * 34 + 18));
+    menu.style.left = Math.min(Math.max(4, ev.clientX), maxX) + 'px';
+    menu.style.top = Math.min(Math.max(4, ev.clientY), maxY) + 'px';
+  }
+
+  function handleFtpContextAction(action) {
+    var item = ftpContextTarget;
+    var path = item ? item.path : '';
+    hideFtpContext();
+    if (action === 'open') navigateFtp(path);
+    else if (action === 'run') runFtpPath(path);
+    else if (action === 'download') downloadFtpPath(path);
+    else if (action === 'rename') renameFtpPath(path);
+    else if (action === 'delete') deleteFtpPath(path, item ? item.dir : false);
+    else if (action === 'newfolder') createFtpFolder();
+    else if (action === 'upload') $('ftp-file').click();
+    else if (action === 'refresh') refreshFtp();
+  }
+
   async function refreshCurrent() {
     if ($('panel').classList.contains('hidden') || restarting) return;
     try {
@@ -1228,11 +1988,12 @@ const PAGE = `<!doctype html>
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (btn) {
       btn.classList.toggle('active', btn.getAttribute('data-tab') === name);
     });
-    ['status', 'chats', 'models', 'memory', 'backups', 'logs', 'settings'].forEach(function (view) {
+    ['status', 'chats', 'models', 'memory', 'backups', 'logs', 'ftp', 'settings'].forEach(function (view) {
       $('view-' + view).classList.toggle('hidden', view !== name);
     });
     if (name === 'memory') openMemory();
     else if (name === 'models') refreshModels();
+    else if (name === 'ftp') openFtp();
     else if (name === 'settings') {
       loadSettings().catch(function (e) {
         setSettingsMessage({ error: errorInfo(e), kind: 'error' });
@@ -1327,6 +2088,113 @@ const PAGE = `<!doctype html>
     }
   });
   $('logs-refresh').addEventListener('click', function () { refreshLogs().catch(function () {}); });
+  $('ftp-refresh').addEventListener('click', function () { refreshFtp(); });
+  $('ftp-back').addEventListener('click', function () { ftpGoBack(); });
+  $('ftp-forward').addEventListener('click', function () { ftpGoForward(); });
+  $('ftp-up').addEventListener('click', function () { ftpGoUp(); });
+  $('ftp-new-folder').addEventListener('click', function () { createFtpFolder(); });
+  $('ftp-auto-run').addEventListener('change', function () { saveFtpSettings(); });
+  $('ftp-trusted').addEventListener('change', function () { saveFtpSettings(); });
+  $('ftp-upload').addEventListener('click', function () { $('ftp-file').click(); });
+  $('ftp-file').addEventListener('change', function () {
+    var files = Array.prototype.slice.call($('ftp-file').files || []);
+    $('ftp-file').value = '';
+    if (files.length) uploadFtpFiles(files);
+  });
+  $('ftp-breadcrumb').addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('[data-ftp-crumb]') : null;
+    if (btn) navigateFtp(btn.getAttribute('data-ftp-crumb'));
+  });
+  $('ftp-tree').addEventListener('click', function (ev) {
+    var toggle = ev.target && ev.target.closest ? ev.target.closest('[data-ftp-tree-toggle]') : null;
+    if (toggle) { toggleFtpTree(toggle.getAttribute('data-ftp-tree-toggle')); return; }
+    var open = ev.target && ev.target.closest ? ev.target.closest('[data-ftp-tree-open]') : null;
+    if (open) navigateFtp(open.getAttribute('data-ftp-tree-open'));
+  });
+  $('ftp-list').addEventListener('click', function (ev) {
+    var item = ev.target && ev.target.closest ? ev.target.closest('.ftp-item') : null;
+    if (!item) return;
+    setFtpSelected(item.getAttribute('data-ftp-entry'));
+  });
+  $('ftp-list').addEventListener('dblclick', function (ev) {
+    var item = ev.target && ev.target.closest ? ev.target.closest('.ftp-item') : null;
+    if (item) openFtpEntry(item.getAttribute('data-ftp-entry'));
+  });
+  $('ftp-list').addEventListener('keydown', function (ev) {
+    if (!ftpSelectedPath) return;
+    if (ev.key === 'Enter') { ev.preventDefault(); openFtpEntry(ftpSelectedPath); }
+    else if (ev.key === 'F2') { ev.preventDefault(); renameFtpPath(ftpSelectedPath); }
+    else if (ev.key === 'Delete') {
+      ev.preventDefault();
+      var item = findFtpEntry(ftpSelectedPath);
+      if (item) deleteFtpPath(ftpSelectedPath, item.dir);
+    }
+  });
+  $('ftp-list').addEventListener('contextmenu', function (ev) {
+    var item = ev.target && ev.target.closest ? ev.target.closest('.ftp-item') : null;
+    if (!item) return;
+    ev.preventDefault();
+    var path = item.getAttribute('data-ftp-entry');
+    setFtpSelected(path);
+    showFtpContext(ev, findFtpEntry(path));
+  });
+  $('ftp-dropzone').addEventListener('contextmenu', function (ev) {
+    if (ev.target && ev.target.closest && ev.target.closest('.ftp-item')) return;
+    ev.preventDefault();
+    setFtpSelected('');
+    showFtpContext(ev, null);
+  });
+  $('ftp-dropzone').addEventListener('click', function (ev) {
+    if (ev.target && ev.target.closest && ev.target.closest('.ftp-item')) return;
+    hideFtpContext();
+    setFtpSelected('');
+  });
+  $('ftp-context').addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('[data-ftp-ctx]') : null;
+    if (btn) handleFtpContextAction(btn.getAttribute('data-ftp-ctx'));
+  });
+  document.addEventListener('click', function (ev) {
+    var menu = $('ftp-context');
+    if (!menu || menu.classList.contains('hidden')) return;
+    if (ev.target && ev.target.closest && ev.target.closest('#ftp-context')) return;
+    hideFtpContext();
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') hideFtpContext();
+  });
+  (function () {
+    var zone = $('ftp-dropzone');
+    function hasFiles(ev) {
+      return ev.dataTransfer && ev.dataTransfer.types && Array.prototype.indexOf.call(ev.dataTransfer.types, 'Files') >= 0;
+    }
+    function clearDrag() {
+      zone.classList.remove('dragover');
+      $('ftp-drop-overlay').classList.add('hidden');
+    }
+    zone.addEventListener('dragenter', function (ev) {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      zone.classList.add('dragover');
+      $('ftp-drop-overlay').classList.remove('hidden');
+    });
+    zone.addEventListener('dragover', function (ev) {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = 'copy';
+      zone.classList.add('dragover');
+      $('ftp-drop-overlay').classList.remove('hidden');
+    });
+    zone.addEventListener('dragleave', function (ev) {
+      if (ev.relatedTarget && zone.contains(ev.relatedTarget)) return;
+      clearDrag();
+    });
+    zone.addEventListener('drop', function (ev) {
+      ev.preventDefault();
+      clearDrag();
+      var files = ev.dataTransfer && ev.dataTransfer.files ? Array.prototype.slice.call(ev.dataTransfer.files) : [];
+      if (files.length) uploadFtpFiles(files);
+    });
+  })();
   $('settings-reload').addEventListener('click', function () {
     loadSettings().catch(function (e) {
       setSettingsMessage({ error: errorInfo(e), kind: 'error' });
@@ -1368,6 +2236,7 @@ export function startAdminServer({
   semanticSearch,
   backups,
   restartBot,
+  ftp,
   onLog = () => {},
 } = {}) {
   const tokenValue = String(token || '').trim();
@@ -1413,6 +2282,139 @@ export function startAdminServer({
 
       if (url.pathname === '/api/status' && req.method === 'GET') {
         sendJson(res, 200, { ok: true, status: getStatus() || {} });
+        return;
+      }
+      if (url.pathname === '/api/ftp/status' && req.method === 'GET') {
+        if (!ftp) {
+          sendJson(res, 501, { ok: false, error: 'FTP kullanilamiyor.' });
+          return;
+        }
+        const rel = url.searchParams.get('path') || '/';
+        sendJson(res, 200, { ok: true, ...ftp.status(rel) });
+        return;
+      }
+      if (url.pathname === '/api/ftp/settings' && req.method === 'POST') {
+        if (!ftp) {
+          sendJson(res, 501, { ok: false, error: 'FTP kullanilamiyor.' });
+          return;
+        }
+        let input;
+        try {
+          input = JSON.parse(await readBody(req));
+        } catch {
+          sendJson(res, 400, { ok: false, error: 'Gecersiz istek.' });
+          return;
+        }
+        if (!input || typeof input !== 'object' || Array.isArray(input)) {
+          sendJson(res, 400, { ok: false, error: 'Gecersiz istek.' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, settings: ftp.updateSettings(input) });
+        return;
+      }
+      if (url.pathname === '/api/ftp/run' && req.method === 'POST') {
+        if (!ftp) {
+          sendJson(res, 501, { ok: false, error: 'FTP kullanilamiyor.' });
+          return;
+        }
+        let input;
+        try {
+          input = JSON.parse(await readBody(req));
+        } catch {
+          sendJson(res, 400, { ok: false, error: 'Gecersiz istek.' });
+          return;
+        }
+        if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.path !== 'string' || !input.path.trim()) {
+          sendJson(res, 400, { ok: false, error: 'Dosya yolu gerekli.' });
+          return;
+        }
+        try {
+          const result = await ftp.run(input.path, typeof input.trusted === 'boolean' ? input.trusted : undefined);
+          sendJson(res, 200, { ok: true, ...result });
+        } catch (e) {
+          sendJson(res, e?.status || 400, { ok: false, error: e?.message || 'Dosya calistirilamadi.' });
+        }
+        return;
+      }
+      if ((url.pathname === '/api/ftp/mkdir' || url.pathname === '/api/ftp/rename') && req.method === 'POST') {
+        if (!ftp) {
+          sendJson(res, 501, { ok: false, error: 'FTP kullanilamiyor.' });
+          return;
+        }
+        let input;
+        try {
+          input = JSON.parse(await readBody(req));
+        } catch {
+          sendApiError(res, 400, lang, 'bodyNotJson');
+          return;
+        }
+        if (!input || typeof input !== 'object' || Array.isArray(input)) {
+          sendJson(res, 400, { ok: false, error: 'Gecersiz istek.' });
+          return;
+        }
+        try {
+          if (url.pathname === '/api/ftp/mkdir') {
+            if (typeof ftp.createFolder !== 'function') throw Object.assign(new Error('Klasor olusturma kullanilamiyor.'), { status: 501 });
+            sendJson(res, 200, { ok: true, ...ftp.createFolder(input.path) });
+          } else {
+            if (typeof ftp.renamePath !== 'function') throw Object.assign(new Error('Yeniden adlandirma kullanilamiyor.'), { status: 501 });
+            sendJson(res, 200, { ok: true, ...ftp.renamePath(input.path, input.name) });
+          }
+        } catch (e) {
+          sendJson(res, e?.status || 400, { ok: false, error: e?.message || 'Islem basarisiz.' });
+        }
+        return;
+      }
+      if (url.pathname === '/api/ftp/file' && req.method === 'PUT') {
+        if (!ftp) {
+          sendJson(res, 501, { ok: false, error: 'FTP kullanilamiyor.' });
+          return;
+        }
+        const rel = url.searchParams.get('path') || '';
+        try {
+          const result = await ftp.uploadFromRequest(rel, req);
+          sendJson(res, 200, { ok: true, ...result });
+        } catch (e) {
+          if (!res.headersSent) sendJson(res, e?.status || 400, { ok: false, error: e?.message || 'Yukleme basarisiz.' });
+        }
+        return;
+      }
+      if (url.pathname === '/api/ftp/file' && req.method === 'DELETE') {
+        if (!ftp) {
+          sendJson(res, 501, { ok: false, error: 'FTP kullanilamiyor.' });
+          return;
+        }
+        const rel = url.searchParams.get('path') || '';
+        const recursive = url.searchParams.get('recursive') === '1';
+        try {
+          const result = recursive && typeof ftp.deletePath === 'function' ? ftp.deletePath(rel, true) : ftp.deleteFile(rel);
+          sendJson(res, 200, { ok: true, ...result });
+        } catch (e) {
+          sendJson(res, e?.status || 400, { ok: false, error: e?.message || 'Dosya silinemedi.' });
+        }
+        return;
+      }
+      if (url.pathname === '/api/ftp/download' && req.method === 'GET') {
+        if (!ftp) {
+          sendJson(res, 501, { ok: false, error: 'FTP kullanilamiyor.' });
+          return;
+        }
+        const rel = url.searchParams.get('path') || '';
+        try {
+          const info = ftp.downloadPath(rel);
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(info.size),
+            'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(info.name)}`,
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+          });
+          fs.createReadStream(info.absolute)
+            .on('error', () => { try { res.destroy(); } catch {} })
+            .pipe(res);
+        } catch (e) {
+          sendJson(res, e?.status || 400, { ok: false, error: e?.message || 'Dosya indirilemedi.' });
+        }
         return;
       }
       if (url.pathname === '/api/backups' && backups && ['GET', 'POST'].includes(req.method)) {
