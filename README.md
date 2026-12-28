@@ -306,6 +306,11 @@ In **Status**, switch the chart between reply time, first token time and generat
 2. Under **Models → Add profile**, enter a name and a local server URL such as `http://127.0.0.1:8081`. Leave off the `/v1` path. Click **Find models** to list aliases from `/v1/models`.
 3. Select an alias and click **Save profile**. On the saved profile, click **Check**, then **Activate**. Switching waits for the current reply to finish. The previous selection stays active if the endpoint is unreachable or the alias is missing.
 
+![Status tab with reply time and KV cache counters](docs/models-1-liste.png)
+![Models tab with the active config.json profile](docs/models-2-profil.png)
+![Connection check result for the active profile](docs/models-3-baglanti-testi.png)
+![Add profile form with aliases from Find models](docs/models-4-model-listesi.png)
+
 One profile is active at a time. All profiles share chat history. The `models.js` module saves your selection in SQLite so it persists across restarts. To edit or remove a custom profile that is currently active, switch to another profile first. Edit the default profile in **Settings**. To return to the default model, start its server and activate the `config.json` profile under **Models**.
 
 Enable slot files only for a single slot (`-np 1`) with the same `--slot-save-path` and `slotDir`. This option starts off for added profiles. Files are isolated by profile, server URL and alias. Unsupported slot APIs pause disk requests for 60 seconds. Clear the profile's KV files if you replace the GGUF behind an existing alias.

@@ -306,6 +306,11 @@ API isteklerinde `Authorization: Bearer <token>` kullan. Durumu kontrol etmek i�
 2. **Modeller → Profil ekle** bölümünde profil adını ve yerel sunucu adresini gir. Örneğin `http://127.0.0.1:8081` kullan. Adrese `/v1` ekleme. **Modelleri bul** düğmesi `/v1/models` listesini getirir.
 3. Takma adı seçip **Profili kaydet** düğmesine bas. Kaydedilen profilde **Kontrol et** ile bağlantıyı doğrula ve **Etkinleştir** düğmesine bas. Geçiş, devam eden yanıt bittikten sonra gerçekleşir. Sunucuya ulaşılamazsa veya takma ad bulunamazsa mevcut seçim korunur.
 
+![Durum sekmesi: yanıt süresi ve KV önbellek sayaçları](docs/models-1-liste.png)
+![Modeller sekmesi: etkin config.json profili](docs/models-2-profil.png)
+![Etkin profilin bağlantı kontrolü sonucu](docs/models-3-baglanti-testi.png)
+![Profil ekleme formu ve Modelleri bul sonuçları](docs/models-4-model-listesi.png)
+
 Bir defada tek profil etkindir. Tüm profiller aynı sohbet geçmişini kullanır. `models.js` seçimi SQLite’a kaydeder. Bot yeniden başlatıldığında aynı profili kullanır. Eklediğin profil etkinse onu düzenlemek veya kaldırmak için önce başka bir profile geç. Varsayılan profili **Ayarlar** sekmesinden düzenleyebilirsin. Varsayılan modele dönmek için ilgili sunucuyu başlatıp **Modeller** sekmesinde `config.json` profilini etkinleştir.
 
 Slot kaydını yalnızca sunucuda `-np 1` kullanıyorsan ve `--slot-save-path` ile `slotDir` aynı dizini gösteriyorsa aç. Yeni profillerde varsayılan olarak kapalıdır. Profil, adres ve takma ada göre ayrı dosyalar kullanılır. Slot API'si desteklenmiyorsa disk istekleri 60 saniye duraklar. Aynı takma ad altında GGUF dosyasını değiştirirsen o profilin KV dosyalarını temizle.
