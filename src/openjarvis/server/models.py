@@ -28,6 +28,20 @@ class ChatCompletionRequest(BaseModel):
     max_tokens: int = 1024
     stream: bool = False
     tools: Optional[List[Dict[str, Any]]] = None
+    # Optional sampling/generation options forwarded verbatim to the engine
+    # (e.g. llama.cpp top_k, penalties, cache_prompt and chat_template_kwargs
+    # such as {"enable_thinking": false}). None means "use engine default".
+    top_p: Optional[float] = None
+    top_k: Optional[int] = None
+    presence_penalty: Optional[float] = None
+    frequency_penalty: Optional[float] = None
+    repeat_penalty: Optional[float] = None
+    repeat_last_n: Optional[int] = None
+    cache_prompt: Optional[bool] = None
+    chat_template_kwargs: Optional[Dict[str, Any]] = None
+    # OpenAI-style stream option (e.g. {"include_usage": true}); forwarded to
+    # the engine so the final SSE chunk carries token usage.
+    stream_options: Optional[Dict[str, Any]] = None
 
 
 # ---------------------------------------------------------------------------
@@ -72,6 +86,7 @@ class ChatCompletionResponse(BaseModel):
     choices: List[Choice] = Field(default_factory=list)
     usage: UsageInfo = Field(default_factory=UsageInfo)
     complexity: Optional[ComplexityInfo] = None
+    timings: Optional[Dict[str, Any]] = None
 
 
 # ---------------------------------------------------------------------------

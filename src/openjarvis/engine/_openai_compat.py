@@ -158,6 +158,10 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             "model": data.get("model", model),
             "finish_reason": choice.get("finish_reason", "stop"),
         }
+        # Forward llama.cpp-style server timings (prompt/gen speed) as-is.
+        timings = data.get("timings")
+        if timings:
+            result["timings"] = timings
         # Extract tool calls if present
         raw_tool_calls = choice["message"].get("tool_calls", [])
         if raw_tool_calls:
@@ -288,13 +292,15 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     content = delta.get("content")
                     tool_calls = delta.get("tool_calls")
                     usage = chunk.get("usage")
+                    timings = chunk.get("timings")
 
-                    if content or tool_calls or finish or usage:
+                    if content or tool_calls or finish or usage or timings:
                         yield StreamChunk(
                             content=content,
                             tool_calls=tool_calls,
                             finish_reason=finish,
                             usage=usage,
+                            timings=timings,
                         )
         except STREAM_TRANSPORT_ERRORS as exc:
             # See ``stream``: transport failures (incl. a mid-stream server

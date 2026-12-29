@@ -59,6 +59,28 @@ def _to_messages(chat_messages) -> list[Message]:
     return messages
 
 
+_ENGINE_PASSTHROUGH_FIELDS = (
+    "top_p",
+    "top_k",
+    "presence_penalty",
+    "frequency_penalty",
+    "repeat_penalty",
+    "repeat_last_n",
+    "cache_prompt",
+    "chat_template_kwargs",
+    "stream_options",
+)
+
+
+def _engine_extra_kwargs(req: ChatCompletionRequest) -> dict[str, Any]:
+    """Forward client-supplied sampling/engine options (None = engine default)."""
+    return {
+        name: getattr(req, name)
+        for name in _ENGINE_PASSTHROUGH_FIELDS
+        if getattr(req, name) is not None
+    }
+
+
 def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message]:
     """Return one leading system message, adding identity when needed.
 
@@ -266,9 +288,12 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 tier=cr.tier,
                 suggested_max_tokens=suggested,
             )
-            # Bump max_tokens when complexity suggests more than what
-            # the client requested — never reduce below the request value.
-            if suggested > request_body.max_tokens:
+            # Bump max_tokens only when the server default is in play. An
+            # explicit client max_tokens is never overridden.
+            if (
+                "max_tokens" not in request_body.model_fields_set
+                and suggested > request_body.max_tokens
+            ):
                 request_body.max_tokens = suggested
         except Exception:
             logging.getLogger("openjarvis.server").debug(
@@ -567,7 +592,7 @@ def _handle_direct(
     """Direct engine call without agent."""
     messages = _to_messages(req.messages)
     messages = _ensure_identity_prompt(messages, app_config)
-    kwargs: dict[str, Any] = {}
+    kwargs: dict[str, Any] = _engine_extra_kwargs(req)
     if req.tools:
         kwargs["tools"] = req.tools
     if bus:
@@ -656,6 +681,7 @@ def _handle_direct(
             total_tokens=usage.get("total_tokens", 0),
         ),
         complexity=complexity_info,
+        timings=result.get("timings"),
     )
 
 
@@ -934,6 +960,8 @@ async def _handle_stream_tools(
         yield f"data: {first_chunk.model_dump_json()}\n\n"
 
         finish_reason = "stop"
+        last_usage: Optional[dict[str, Any]] = None
+        last_timings: Optional[dict[str, Any]] = None
         try:
             async for sc in engine.stream_full(
                 messages,
@@ -941,6 +969,7 @@ async def _handle_stream_tools(
                 temperature=req.temperature,
                 max_tokens=req.max_tokens,
                 tools=req.tools,
+                **_engine_extra_kwargs(req),
             ):
                 if sc.content:
                     full_content += sc.content
@@ -961,6 +990,10 @@ async def _handle_stream_tools(
                     yield f"data: {tc_chunk.model_dump_json()}\n\n"
                 if sc.finish_reason:
                     finish_reason = sc.finish_reason
+                if sc.usage:
+                    last_usage = sc.usage
+                if sc.timings:
+                    last_timings = sc.timings
         except Exception as exc:
             import logging
 
@@ -999,6 +1032,14 @@ async def _handle_stream_tools(
         finish_dict["telemetry"]["engine"] = telemetry_engine
         if complexity_info is not None:
             finish_dict["complexity"] = complexity_info.model_dump()
+        if last_usage:
+            finish_dict["usage"] = {
+                "prompt_tokens": last_usage.get("prompt_tokens", 0),
+                "completion_tokens": last_usage.get("completion_tokens", 0),
+                "total_tokens": last_usage.get("total_tokens", 0),
+            }
+        if last_timings:
+            finish_dict["timings"] = last_timings
         yield f"data: {_json.dumps(finish_dict)}\n\n"
         if full_content:
             _record_completed_exchange(
@@ -1114,6 +1155,7 @@ async def _handle_stream(
                         model=model,
                         temperature=req.temperature,
                         max_tokens=req.max_tokens,
+                        **_engine_extra_kwargs(req),
                     )
             async for token in token_iter:
                 full_content += token

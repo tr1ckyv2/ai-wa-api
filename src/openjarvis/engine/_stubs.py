@@ -31,6 +31,9 @@ class StreamChunk:
     tool_calls: Optional[List[Dict[str, Any]]] = None
     finish_reason: Optional[str] = None
     usage: Optional[Dict[str, Any]] = None
+    # Backend timing stats when the engine reports them (e.g. llama.cpp
+    # ``timings``: prompt_n/cache_n/prompt_ms/predicted_ms/tokens per second).
+    timings: Optional[Dict[str, Any]] = None
     content_blocks: Optional[List[Dict[str, Any]]] = None
     tool_results: Optional[List[Dict[str, Any]]] = None
 
