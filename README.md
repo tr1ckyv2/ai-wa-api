@@ -298,6 +298,8 @@ Use the language selector at the top right to switch the panel and API errors be
 - **Backups** shows the schedule, next backup time and verified snapshots.
 - **Models** lets you add a local profile, check connectivity, switch models and clear the active profile's KV files.
 - **Logs** shows the latest lines from `bot.log`.
+- **Terminal** runs PowerShell or CMD commands on the same Windows computer. It shows the current folder, the exit code and output, and cuts off a command after the timeout (120 seconds by default). Each command goes to `bot.log` through `texts.logs.terminalRun`. **Run as TrustedInstaller** asks for confirmation and runs the command with system file rights. A wrong command can damage Windows.
+- **FTP** is a file explorer for all local drives with the bot account's read and write rights. You can move between folders, upload files by button or drag and drop, download, rename, delete and create folders. You can also run `.exe`, `.cmd`, `.bat`, `.ps1` and `.msi` files; **Auto-run uploaded executables** and **Run with TrustedInstaller** change how they start. The separate FTP server uses the `ftp*` settings above.
 - **Settings** backs up the previous `config.json` to `config.json.bak` when saving. Click **Restart bot** and confirm to apply changes. Under systemd or launchd the service restarts the bot. When started manually, the bot launches a new process with the same command.
 
 The API expects `Authorization: Bearer <token>`. To check status, run `curl -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:8787/api/status`. Use an SSH tunnel for remote access. An empty token prevents startup of the panel and logs `texts.logs.adminNoToken`.
