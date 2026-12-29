@@ -8,6 +8,7 @@ PowerShell, on macOS it uses ``screencapture`` and on Linux it falls back to
 
 from __future__ import annotations
 
+import base64
 import shutil
 import subprocess
 import sys
@@ -134,16 +135,20 @@ class DesktopScreenshotTool(BaseTool):
         )
 
     def execute(self, **params: Any) -> ToolResult:
+        default_dir = Path(tempfile.gettempdir()).resolve()
         raw_path = params.get("path")
         if raw_path:
             dest = Path(str(raw_path)).expanduser()
+            # A bare filename (or relative path) lands in the screenshot
+            # folder instead of the server's working directory, and the
+            # exposed path is always absolute so clients can find the file.
+            if not dest.is_absolute():
+                dest = default_dir / dest
+            dest = dest.resolve()
             if dest.exists() and dest.is_dir():
                 dest = dest / f"desktop-screenshot-{int(time.time() * 1000)}.png"
         else:
-            dest = (
-                Path(tempfile.gettempdir())
-                / f"oj-desktop-screenshot-{int(time.time() * 1000)}.png"
-            )
+            dest = default_dir / f"oj-desktop-screenshot-{int(time.time() * 1000)}.png"
 
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -174,6 +179,22 @@ class DesktopScreenshotTool(BaseTool):
                 size = dest.stat().st_size
                 dims = _png_dimensions(dest)
                 shape = f", {dims[0]}x{dims[1]}" if dims else ""
+                # The base64 payload travels in metadata only, never in
+                # content, so the model context stays small while API responses
+                # can forward the image to the client as an attachment.
+                data_url = "data:image/png;base64," + base64.b64encode(
+                    dest.read_bytes()
+                ).decode("ascii")
+                attachment = {
+                    "type": "image",
+                    "mime_type": "image/png",
+                    "filename": dest.name,
+                    "path": str(dest),
+                    "width": dims[0] if dims else None,
+                    "height": dims[1] if dims else None,
+                    "bytes": size,
+                    "data_url": data_url,
+                }
                 return ToolResult(
                     tool_name="desktop_screenshot",
                     content=(
@@ -185,6 +206,9 @@ class DesktopScreenshotTool(BaseTool):
                         "width": dims[0] if dims else None,
                         "height": dims[1] if dims else None,
                         "bytes": size,
+                        "mime_type": "image/png",
+                        "filename": dest.name,
+                        "attachments": [attachment],
                     },
                 )
             errors.append(

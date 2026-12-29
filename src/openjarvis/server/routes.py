@@ -18,6 +18,7 @@ from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message, Role, ToolCall
 from openjarvis.server.model_capabilities import is_embed_only_model
 from openjarvis.server.models import (
+    Attachment,
     ChatCompletionChunk,
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -800,6 +801,29 @@ def _handle_agent(
         if Path(audio_path).exists():
             audio_meta = AudioMeta(url="/api/digest/audio")
 
+    # Surface media produced by tools (e.g. desktop_screenshot) as response
+    # attachments so a client can forward the image to the user.
+    attachments: list[Attachment] = []
+    seen_attachments: set[str] = set()
+    for tool_result in getattr(result, "tool_results", None) or []:
+        metadata = getattr(tool_result, "metadata", None) or {}
+        for raw in metadata.get("attachments") or []:
+            if not isinstance(raw, dict) or not raw.get("data_url"):
+                continue
+            key = str(raw.get("path") or raw.get("data_url"))
+            if key in seen_attachments:
+                continue
+            seen_attachments.add(key)
+            attachments.append(
+                Attachment(
+                    type=str(raw.get("type", "image")),
+                    mime_type=str(raw.get("mime_type", "image/png")),
+                    filename=str(raw.get("filename", "")),
+                    path=str(raw.get("path", "")),
+                    data_url=str(raw["data_url"]),
+                )
+            )
+
     return ChatCompletionResponse(
         model=model,
         choices=[
@@ -815,6 +839,7 @@ def _handle_agent(
         usage=usage,
         complexity=complexity_info,
         timings=result.metadata.get("timings"),
+        attachments=attachments or None,
     )
 
 
@@ -908,6 +933,10 @@ async def _handle_agent_stream(
         finish_data["usage"] = response.usage.model_dump()
         if response.timings is not None:
             finish_data["timings"] = response.timings
+        if response.attachments:
+            finish_data["attachments"] = [
+                attachment.model_dump() for attachment in response.attachments
+            ]
         if complexity_info is not None:
             finish_data["complexity"] = complexity_info.model_dump()
         # ``_handle_agent`` already decided whether THIS run produced audio.

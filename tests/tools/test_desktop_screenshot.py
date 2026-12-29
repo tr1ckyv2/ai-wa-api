@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import subprocess
 from pathlib import Path
 
@@ -53,6 +54,25 @@ def test_execute_windows_command_saves_png(tmp_path):
     assert result.metadata["width"] == 3
     assert result.metadata["height"] == 2
     assert out.exists()
+    expected_url = "data:image/png;base64," + base64.b64encode(_PNG_HEAD).decode(
+        "ascii"
+    )
+    assert result.metadata["mime_type"] == "image/png"
+    assert result.metadata["filename"] == "shot.png"
+    assert result.metadata["attachments"] == [
+        {
+            "type": "image",
+            "mime_type": "image/png",
+            "filename": "shot.png",
+            "path": str(out),
+            "width": 3,
+            "height": 2,
+            "bytes": len(_PNG_HEAD),
+            "data_url": expected_url,
+        }
+    ]
+    # The model-visible content stays small; only metadata carries the image.
+    assert "base64" not in result.content
 
 
 def test_execute_default_path_uses_temp_dir(tmp_path, monkeypatch):
@@ -69,6 +89,30 @@ def test_execute_default_path_uses_temp_dir(tmp_path, monkeypatch):
     saved = Path(result.metadata["path"])
     assert saved.parent == tmp_path
     assert saved.name.startswith("oj-desktop-screenshot-")
+
+
+def test_execute_relative_path_lands_in_screenshot_folder(tmp_path, monkeypatch):
+    shots = tmp_path / "shots"
+    work = tmp_path / "work"
+    shots.mkdir()
+    work.mkdir()
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(shots))
+    monkeypatch.chdir(work)
+
+    def runner(cmd, timeout):
+        _dest_from_cmd(cmd).write_bytes(_PNG_HEAD)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    tool = DesktopScreenshotTool(runner=runner, platform="win32")
+    result = tool.execute(path="shot.png")
+
+    assert result.success is True, result.content
+    expected = (shots / "shot.png").resolve()
+    assert Path(result.metadata["path"]).is_absolute()
+    assert Path(result.metadata["path"]) == expected
+    assert result.metadata["attachments"][0]["path"] == str(expected)
+    # The server's working directory is left untouched.
+    assert not (work / "shot.png").exists()
 
 
 def test_execute_linux_uses_available_command(tmp_path, monkeypatch):

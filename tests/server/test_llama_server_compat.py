@@ -609,6 +609,103 @@ class TestAgentPathTimings:
         assert agent._temperature == 0.7
         assert agent._engine_options == {}
 
+    def test_agent_response_surfaces_tool_attachments(self):
+        agent = _make_agent("Screenshot saved.")
+        agent.run.return_value = AgentResult(
+            content="Screenshot saved.",
+            turns=1,
+            tool_results=[
+                ToolResult(
+                    tool_name="desktop_screenshot",
+                    content="Desktop screenshot saved: /tmp/shot.png",
+                    metadata={
+                        "path": "/tmp/shot.png",
+                        "attachments": [
+                            {
+                                "type": "image",
+                                "mime_type": "image/png",
+                                "filename": "shot.png",
+                                "path": "/tmp/shot.png",
+                                "data_url": "data:image/png;base64,AAAA",
+                            }
+                        ],
+                    },
+                )
+            ],
+        )
+        client = _client(_make_engine(), agent=agent)
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "screenshot"}],
+            },
+        )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["choices"][0]["message"]["content"] == "Screenshot saved."
+        assert data["attachments"] == [
+            {
+                "type": "image",
+                "mime_type": "image/png",
+                "filename": "shot.png",
+                "path": "/tmp/shot.png",
+                "data_url": "data:image/png;base64,AAAA",
+            }
+        ]
+
+    def test_streaming_agent_finish_chunk_carries_attachments(self):
+        agent = _make_agent("Screenshot saved.")
+        agent.run.return_value = AgentResult(
+            content="Screenshot saved.",
+            turns=1,
+            tool_results=[
+                ToolResult(
+                    tool_name="desktop_screenshot",
+                    content="Desktop screenshot saved: /tmp/shot.png",
+                    metadata={
+                        "attachments": [
+                            {
+                                "type": "image",
+                                "mime_type": "image/png",
+                                "filename": "shot.png",
+                                "path": "/tmp/shot.png",
+                                "data_url": "data:image/png;base64,AAAA",
+                            }
+                        ]
+                    },
+                )
+            ],
+        )
+        client = _client(_make_engine(), agent=agent)
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "screenshot"}],
+                "stream": True,
+            },
+        )
+
+        assert resp.status_code == 200
+        finish = next(
+            chunk
+            for chunk in _sse_payloads(resp)
+            if chunk["choices"][0].get("finish_reason") == "stop"
+        )
+        assert finish["attachments"] == [
+            {
+                "type": "image",
+                "mime_type": "image/png",
+                "filename": "shot.png",
+                "path": "/tmp/shot.png",
+                "data_url": "data:image/png;base64,AAAA",
+            }
+        ]
+
     def test_agent_without_engine_timings_omits_timings(self):
         engine = _make_engine()
         client = _client(engine, agent=_make_agent())

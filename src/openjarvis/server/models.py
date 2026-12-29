@@ -78,6 +78,20 @@ class ComplexityInfo(BaseModel):
     suggested_max_tokens: int
 
 
+class Attachment(BaseModel):
+    """Media produced by a tool and returned alongside an agent response.
+
+    Kept out of the model's text content so the image does not inflate the
+    conversation context; clients (e.g. a chat bot) can send it to the user.
+    """
+
+    type: str = "image"
+    mime_type: str = "image/png"
+    filename: str = ""
+    path: str = ""
+    data_url: str = ""
+
+
 class ChatCompletionResponse(BaseModel):
     id: str = Field(default_factory=lambda: f"chatcmpl-{uuid.uuid4().hex[:12]}")
     object: str = "chat.completion"
@@ -87,6 +101,7 @@ class ChatCompletionResponse(BaseModel):
     usage: UsageInfo = Field(default_factory=UsageInfo)
     complexity: Optional[ComplexityInfo] = None
     timings: Optional[Dict[str, Any]] = None
+    attachments: Optional[List[Attachment]] = None
 
 
 # ---------------------------------------------------------------------------
