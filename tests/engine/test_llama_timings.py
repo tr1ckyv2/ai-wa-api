@@ -131,8 +131,7 @@ class TestStreamFullTimings:
     async def test_stream_full_forwards_options_and_emits_usage_timings(self):
         seen: dict = {}
         lines = [
-            "data: "
-            + json.dumps({"choices": [{"delta": {"content": "Hi"}}]}),
+            "data: " + json.dumps({"choices": [{"delta": {"content": "Hi"}}]}),
             "data: "
             + json.dumps(
                 {

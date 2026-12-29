@@ -47,7 +47,12 @@ def _finalize_timings(total: dict[str, Any]) -> dict[str, Any] | None:
     out = dict(total)
     for n_key, ms_key, rate_key, per_token_key in (
         ("prompt_n", "prompt_ms", "prompt_per_second", "prompt_per_token_ms"),
-        ("predicted_n", "predicted_ms", "predicted_per_second", "predicted_per_token_ms"),
+        (
+            "predicted_n",
+            "predicted_ms",
+            "predicted_per_second",
+            "predicted_per_token_ms",
+        ),
     ):
         n = out.get(n_key, 0)
         ms = out.get(ms_key, 0)

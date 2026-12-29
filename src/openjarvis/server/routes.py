@@ -961,8 +961,8 @@ async def _handle_stream_tools(
         yield f"data: {first_chunk.model_dump_json()}\n\n"
 
         finish_reason = "stop"
-        last_usage: Optional[dict[str, Any]] = None
-        last_timings: Optional[dict[str, Any]] = None
+        last_usage: dict[str, Any] | None = None
+        last_timings: dict[str, Any] | None = None
         try:
             async for sc in engine.stream_full(
                 messages,

@@ -214,8 +214,7 @@ class TestSamplingPassthrough:
 
         payloads = _sse_payloads(resp)
         content = "".join(
-            chunk["choices"][0]["delta"].get("content") or ""
-            for chunk in payloads
+            chunk["choices"][0]["delta"].get("content") or "" for chunk in payloads
         )
         assert content == "Hi"
         finish = next(
