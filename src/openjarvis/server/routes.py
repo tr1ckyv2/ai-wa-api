@@ -750,8 +750,22 @@ def _handle_agent(
     # itself reads self._model throughout the call.
     with _get_agent_model_lock(agent):
         original_model = agent._model
+        original_max_tokens = getattr(agent, "_max_tokens", None)
+        original_temperature = getattr(agent, "_temperature", None)
+        original_engine_options = getattr(agent, "_engine_options", None)
         if model:
             agent._model = model
+        # Honor per-request generation options (e.g. a client disabling
+        # thinking via chat_template_kwargs) for the duration of this run.
+        if "max_tokens" in req.model_fields_set and original_max_tokens is not None:
+            agent._max_tokens = req.max_tokens
+        if "temperature" in req.model_fields_set and original_temperature is not None:
+            agent._temperature = req.temperature
+        if req.chat_template_kwargs and original_engine_options is not None:
+            agent._engine_options = {
+                **original_engine_options,
+                "chat_template_kwargs": dict(req.chat_template_kwargs),
+            }
         try:
             if trace_store is not None:
                 from openjarvis.traces.collector import TraceCollector
@@ -762,6 +776,12 @@ def _handle_agent(
                 result = agent.run(input_text, context=ctx)
         finally:
             agent._model = original_model
+            if original_max_tokens is not None:
+                agent._max_tokens = original_max_tokens
+            if original_temperature is not None:
+                agent._temperature = original_temperature
+            if original_engine_options is not None:
+                agent._engine_options = original_engine_options
 
     usage = UsageInfo(
         prompt_tokens=result.metadata.get("prompt_tokens", 0),
@@ -886,6 +906,8 @@ async def _handle_agent_stream(
         )
         finish_data = _json.loads(finish_chunk.model_dump_json())
         finish_data["usage"] = response.usage.model_dump()
+        if response.timings is not None:
+            finish_data["timings"] = response.timings
         if complexity_info is not None:
             finish_data["complexity"] = complexity_info.model_dump()
         # ``_handle_agent`` already decided whether THIS run produced audio.

@@ -1139,6 +1139,10 @@ class AgentConfig:
     default_agent: str = "simple"
     max_turns: int = 10
     tools: str = ""  # comma-separated tool names
+    # Auto-confirm tools whose spec sets requires_confirmation=True (e.g.
+    # shell_exec, git_commit) on the agent served by ``jarvis serve``.
+    # Off by default: without this the served agent refuses those tools.
+    auto_approve_tools: bool = False
     objective: str = ""  # concise purpose for routing/learning/docs
     system_prompt: str = ""  # inline system prompt (takes precedence if set)
     system_prompt_path: str = ""  # path to system prompt file (.txt, .md)

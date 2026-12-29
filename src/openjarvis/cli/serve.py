@@ -466,6 +466,18 @@ def serve(
                 # in by explicitly naming and forwarding the kwarg.
                 import inspect as _inspect
 
+                # Confirmation-gated tools (shell_exec, git_commit, ...) are
+                # refused when no callback is wired. Opt in to auto-approval
+                # so the served agent can actually run the tools its config
+                # enables.
+                if (
+                    config.agent.auto_approve_tools
+                    and "confirm_callback"
+                    in _inspect.signature(agent_cls.__init__).parameters
+                ):
+                    agent_kwargs["interactive"] = True
+                    agent_kwargs["confirm_callback"] = lambda _prompt: True
+
                 if (
                     "prompt_builder"
                     in _inspect.signature(agent_cls.__init__).parameters

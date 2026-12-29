@@ -534,6 +534,81 @@ class TestAgentPathTimings:
         assert timings["prompt_per_token_ms"] == pytest.approx(5000.0 / 90)
         assert timings["predicted_per_token_ms"] == pytest.approx(100.0)
 
+    def test_streaming_agent_finish_chunk_carries_timings(self):
+        agent = _make_agent()
+        agent.run.return_value = AgentResult(
+            content="Agent stream reply",
+            turns=1,
+            metadata={
+                "prompt_tokens": 30,
+                "completion_tokens": 10,
+                "total_tokens": 40,
+                "timings": dict(LLAMA_TIMINGS),
+            },
+        )
+        engine = _make_engine()
+        client = _client(engine, agent=agent)
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hi"}],
+                "stream": True,
+            },
+        )
+
+        assert resp.status_code == 200
+        payloads = _sse_payloads(resp)
+        content = "".join(
+            chunk["choices"][0]["delta"].get("content") or "" for chunk in payloads
+        )
+        assert content == "Agent stream reply"
+        finish = next(
+            chunk
+            for chunk in payloads
+            if chunk["choices"][0].get("finish_reason") == "stop"
+        )
+        assert finish["usage"]["total_tokens"] == 40
+        assert finish["timings"] == LLAMA_TIMINGS
+
+    def test_agent_path_honors_request_generation_options(self):
+        from openjarvis.agents.orchestrator import OrchestratorAgent
+
+        engine = _make_engine(content="Agent reply")
+        agent = OrchestratorAgent(
+            engine,
+            "test-model",
+            bus=EventBus(),
+            max_turns=2,
+            temperature=0.7,
+            max_tokens=128,
+            system_prompt="Be brief.",
+        )
+        client = _client(engine, agent=agent)
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hi"}],
+                "temperature": 1.0,
+                "max_tokens": 400,
+                "chat_template_kwargs": {"enable_thinking": False},
+            },
+        )
+
+        assert resp.status_code == 200
+        kwargs = engine.generate.call_args.kwargs
+        assert kwargs["max_tokens"] == 400
+        assert kwargs["temperature"] == 1.0
+        assert kwargs["chat_template_kwargs"] == {"enable_thinking": False}
+        assert resp.json()["choices"][0]["message"]["content"] == "Agent reply"
+        # The overrides are scoped to the request and restored afterwards.
+        assert agent._max_tokens == 128
+        assert agent._temperature == 0.7
+        assert agent._engine_options == {}
+
     def test_agent_without_engine_timings_omits_timings(self):
         engine = _make_engine()
         client = _client(engine, agent=_make_agent())
