@@ -94,13 +94,15 @@
       "adminConfigSaved": "Settings saved from the admin panel. Restart the bot to apply the changes.",
       "adminChatCleared": "Chat memory deleted from the admin panel: {jid}",
       "adminRestarting": "Bot restart requested from the admin panel...",
-      "adminRestartFailed": "Could not restart the bot: {error}"
+      "adminRestartFailed": "Could not restart the bot: {error}",
+      "terminalRun": "Terminal [{shell} / {mode}]: {command} -> {result}"
     },
     "replies": {
       "empty": "Yes? \ud83d\ude0a",
       "defaultImagePrompt": "Look at this image and describe it briefly.",
       "llmFailed": "I cannot answer right now. Can you try again in a bit? \ud83d\ude48",
-      "emptyAnswer": "I could not say anything. Can you write again? \ud83d\ude42"
+      "emptyAnswer": "I could not say anything. Can you write again? \ud83d\ude42",
+      "pcNotAvailable": "I cannot do that computer request right now, sorry."
     },
     "system": {
       "assistantSpeaker": "Assistant",
@@ -110,7 +112,8 @@
       "contactRole": "\nThis person is the account owner's {role}. You are the account owner's assistant; do not act as them.",
       "aboutBlock": "\nThings you should know about the account owner:\n{about}",
       "summaryBlock": "\nSummary of previous chats with {op} (do not forget; recall when needed; you can use the recall_memory tool for old details):\n{summary}",
-      "whoLine": "\nThe WhatsApp name of the person you are talking to right now: {name}."
+      "whoLine": "\nThe WhatsApp name of the person you are talking to right now: {name}.",
+      "identityGuard": "\n\nIdentity rule (always applies): You are not {owner} and you are not {op}; you are the assistant of the account owner {owner}. Do not act as {owner} or {op}, do not speak in their voice, and do not make promises on their behalf. Do not add tags such as \"[{ownerLabel}]:\", \"[{op}]:\", or \"[Assistant]:\" to your answers; do not repeat the user's message in their voice."
     },
     "commands": {
       "help": "Commands:\n.yardim - this help message\n.durum - model, server and memory status for this chat\n.hafiza sil - clears this chat's memory, archive and summary (asks for confirmation: .hafiza sil onayla)\n\nI also reply to every message that starts with \".\". I can search the web for current information and you can send photos.",
@@ -131,7 +134,8 @@
     "summaryPrompt": "Here is an old section of the chat between {owner} and {op}. Lines starting with \"{ownerLabel}:\" are messages written by the account owner {owner}; lines starting with \"{op}:\" are messages written by {op}.{old}\n\nNew section:\n{lines}\n\nCombine the two and write an updated, short summary in English. Do not forget important events, plans, preferences, and details; write at most 8 short bullet points. Do not include the assistant's repeated stock phrases in the summary. Do not add information that is not in the chat; do not comment on the number of bullets or on the summary itself. Write only the summary.",
     "summaryOldBlock": "\n\nPrevious summary:\n{old}",
     "defaultOpTurnNote": "[Note: This message was written by {op}, not {ownerLabel}. You are {ownerLabel}'s assistant, not {op}; answer {op} using the persona and style rules in the system prompt. Do not address {op} as 'bro'. Your answer must not resemble your previous answers; do not repeat the same stock phrases or the same emoji; give a direct, different, and natural reply to what {op} said.]",
-    "repeatRetry": "This reply looked too similar to your previous replies. Now write a different, natural, and direct reply to {op}'s last message; do not repeat the same stock phrases, the same opening, or the same emoji."
+    "repeatRetry": "This reply looked too similar to your previous replies. Now write a different, natural, and direct reply to {op}'s last message; do not repeat the same stock phrases, the same opening, or the same emoji.",
+    "pcTagRetry": "Do not write a <pc_screenshot /> tag in your answer; this person has no computer tools, politely say you cannot do it."
   },
   "allowedIds": [
     "905000000001",

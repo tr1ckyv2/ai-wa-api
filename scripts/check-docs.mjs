@@ -147,7 +147,7 @@ if (cfgTr && cfgEn) {
   // Compare texts keys in config.example.en.json with DEFAULT_TEXTS in index.js.
   const tmpDir = fs.mkdtempSync(path.join(repoRoot, 'test', '.tmp-docs-'));
   try {
-    for (const file of ['index.js', 'web.js', 'admin.js', 'models.js', 'memory-store.js', 'semantic.js', 'semantic-worker.js', 'performance.js', 'backups.js', 'package.json']) {
+    for (const file of ['index.js', 'web.js', 'admin.js', 'admin-page.js', 'admin-messages.js', 'admin-config.js', 'admin-ftp.js', 'models.js', 'memory-store.js', 'semantic.js', 'semantic-worker.js', 'performance.js', 'backups.js', 'doctor.js', 'terminal.js', 'ftp.js', 'ftp-tls.js', 'package.json']) {
       fs.copyFileSync(path.join(repoRoot, file), path.join(tmpDir, file));
     }
     fs.writeFileSync(

@@ -108,7 +108,7 @@ copy config.example.en.json config.json
 | `opSystemPrompt` | System prompt for the two-person OP chat. It explains who writes `[Owner]` and who writes `[Op]`. |
 | `selfSystemPrompt` | System prompt for the self chat (you talking to your assistant). |
 | `opTurnNote` | Optional note added to every OP contact message. Leave `""` to use the built-in default (or `texts.defaultOpTurnNote`). Use it to set a persona or style for that contact. |
-| `texts` | Optional. Tool descriptions and tool result messages (`tools`), log lines (`logs`), fallback replies (`replies`), extra system prompt lines (`system`), `recallBlock`, summary prompt (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote` and `repeatRetry`. Keys you leave out use the Turkish defaults. `config.example.en.json` contains a full English `texts` object. |
+| `texts` | Optional. Tool descriptions and tool result messages (`tools`), log lines (`logs`), fallback replies (`replies`, including `replies.pcNotAvailable`), extra system prompt lines (`system`), `recallBlock`, summary prompt (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote`, `repeatRetry` and `pcTagRetry`. Keys you leave out use the Turkish defaults. `config.example.en.json` contains a full English `texts` object. |
 | `enablePcTools` | Set `true` to turn on `pc_run` and `pc_screenshot` (off by default). They still work only on the owner's own messages. |
 | `replyInGroups` | Set `true` to answer in groups (off by default). |
 | `replyToSelfChat` | Set `true` to answer your own `.` messages in the self chat. |
@@ -123,9 +123,17 @@ copy config.example.en.json config.json
 | `backupIntervalHours` | Hours between backups (1–168, default 24). Use `0` for manual backups only. |
 | `backupKeep` | Number of automatic and manual snapshots to retain in total (1–90, default 7). |
 | `streamMetrics` | Requests streamed replies to time the first token (default `true`). Set to `false` for incompatible servers. |
-| `adminEnabled` | Set `true` to start the optional admin panel (off by default). It listens only on `127.0.0.1` and needs `adminToken`. |
-| `adminPort` | Port for the admin panel on `127.0.0.1` (default 8787). |
+| `adminEnabled` | Set `true` to start the optional admin panel (off by default). It listens on `adminHost` (default `127.0.0.1`) and needs `adminToken`. |
+| `adminHost` | IPv4 address for the admin panel to listen on (default `127.0.0.1`). Use a LAN address only if you really need remote access. |
+| `adminPort` | Port for the admin panel on `adminHost` (default 8787). |
 | `adminToken` | Token for the admin panel. Use a long random value and keep it private. The panel does not start when this is empty. |
+| `ftpEnabled` | Set `false` to turn off the optional FTP server. It starts with the admin panel when `ftpPassword` is set (default `true`). |
+| `ftpHost` | FTP listen address (default `0.0.0.0`). |
+| `ftpPort` | FTP port (default 2121). |
+| `ftpUser` | FTP user name (default `admin`). |
+| `ftpPassword` | FTP password. Leave empty to keep FTP off. Use a value different from `adminToken`. |
+| `ftpTls` | Set `true` to use a TLS certificate for FTP (default `true`). If no certificate can be prepared, FTP runs without TLS. |
+| `ftpRequireTls` | Set `true` to require TLS for FTP connections when TLS is available (default `true`). |
 
 When you change the owner name or `opContactName`, also update the tags in `opSystemPrompt` (`[OwnerName]` / `[OpName]`).
 The example config uses `Alex` and `Jordan`.
@@ -176,7 +184,7 @@ Log texts come from `texts.logs` in `config.json` and use Turkish defaults. With
 - Send `.hava durumu` to test the web tool.
 - Send a photo with a caption starting with `.` to test the vision model.
 - From an allowed contact, send `.naber`.
-- In the OP chat, both the OP contact and you (from your own phone) can write. The bot answers the last writer: `[Owner]:` gets owner mode (with PC tools); `[Op]:` gets the OP contact persona without PC tools.
+- In the OP chat, both the OP contact and you (from your own phone) can write. The bot answers the last writer: `[Owner]:` gets owner mode (with PC tools); `[Op]:` gets the OP contact persona without PC tools. If the model writes an inline `<pc_screenshot />` tag on an OP contact message, the bot asks it to rewrite without the tag and uses `texts.replies.pcNotAvailable` if the tag comes back.
 
 ## Setup wizard and doctor
 
@@ -452,7 +460,7 @@ All of these are ignored by `.gitignore`. Never commit `config.json`, `auth/` or
 
 ## Customization
 
-- **Language**: all fixed texts of the bot can be changed from the `texts` object in `config.json`: tool descriptions and tool results (`tools`), log lines (`logs`), fallback replies (`replies`), extra system prompt lines (`system`), `recallBlock`, the archive summary prompt (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote` and `repeatRetry`. Keys you leave out use the Turkish defaults. `config.example.en.json` includes a complete English `texts` object, so an English setup is in English everywhere; `config.example.json` uses the Turkish defaults. For other languages, edit the prompts and the `texts` object. The web search results and sources in `web.js` stay Turkish.
+- **Language**: all fixed texts of the bot can be changed from the `texts` object in `config.json`: tool descriptions and tool results (`tools`), log lines (`logs`), fallback replies (`replies`, including `replies.pcNotAvailable`), extra system prompt lines (`system`), `recallBlock`, the archive summary prompt (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote`, `repeatRetry` and `pcTagRetry`. Keys you leave out use the Turkish defaults. `config.example.en.json` includes a complete English `texts` object, so an English setup is in English everywhere; `config.example.json` uses the Turkish defaults. For other languages, edit the prompts and the `texts` object. The web search results and sources in `web.js` stay Turkish.
 - **Persona**: edit `systemPrompt`, `opSystemPrompt`, `selfSystemPrompt` and `opTurnNote`.
 - **Weather default location**: if a weather question has no city name, `web.js` uses Istanbul. Change `DEFAULT_PLACE` in `web.js`.
 - **Reply length**: change `maxReplyTokens`. The prompts also ask for short replies.
@@ -474,7 +482,7 @@ The log lines below are the default Turkish texts. If you changed `texts.logs` i
 
 - `pc_run` and `pc_screenshot` are off by default. They work only after you set `enablePcTools: true` in `config.json`, and only on the owner's own messages (self chat, or your own messages in the OP chat). `pc_run` runs PowerShell commands with your Windows user rights. Treat the owner's WhatsApp account and the `opIds` / `opChatIds` lists as full access to your computer.
 - Fill `allowedIds` with only people you trust. When `allowedIds` is empty, the bot answers `.` messages from everyone; the bot prints a warning at startup. It also warns at startup when `opIds` or `opChatIds` is empty.
-- The admin panel is off by default, listens only on `127.0.0.1` and needs `adminToken`. Keep the token private and do not expose the port to the network; use an SSH tunnel for remote access.
+- The admin panel is off by default, listens on `adminHost` (default `127.0.0.1`) and needs `adminToken`. Keep the token private and do not expose the port to the network; use an SSH tunnel for remote access.
 - The `auth/` folder is a full WhatsApp login session. Do not share or commit it.
 - This bridge talks to your local model server, but it also fetches web search results from public services (Open-Meteo, Bing, Google News, Wikipedia).
 - WhatsApp automation with unofficial libraries can go against WhatsApp's terms. Use it responsibly and at your own risk.

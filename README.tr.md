@@ -108,7 +108,7 @@ copy config.example.en.json config.json
 | `opSystemPrompt` | İki kişili OP sohbeti için sistem promptu. Kimin `[Sahip]`, kimin `[OP]` olarak yazdığını anlatır. |
 | `selfSystemPrompt` | Self chat için sistem promptu (sen asistanına yazıyorsun). |
 | `opTurnNote` | OP kişinin her mesajına eklenen isteğe bağlı not. Varsayılan not için `""` bırak (veya `texts.defaultOpTurnNote` yaz). Bu kişi için kişilik veya üslup ayarlamakta kullanılır. |
-| `texts` | İsteğe bağlı. Araç açıklamaları ve araç sonuç mesajları (`tools`), log satırları (`logs`), yedek cevaplar (`replies`), sistem promptuna eklenen satırlar (`system`), `recallBlock`, özet promptu (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote` ve `repeatRetry`. Yazılmayan anahtarlar Türkçe varsayılanları kullanır. `config.example.en.json` tam bir İngilizce `texts` nesnesi içerir. |
+| `texts` | İsteğe bağlı. Araç açıklamaları ve araç sonuç mesajları (`tools`), log satırları (`logs`), yedek cevaplar (`replies`, `replies.pcNotAvailable` dahil), sistem promptuna eklenen satırlar (`system`), `recallBlock`, özet promptu (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote`, `repeatRetry` ve `pcTagRetry`. Yazılmayan anahtarlar Türkçe varsayılanları kullanır. `config.example.en.json` tam bir İngilizce `texts` nesnesi içerir. |
 | `enablePcTools` | `pc_run` ve `pc_screenshot` araçlarını açmak için `true` yap (varsayılan kapalı). Yine yalnızca sahibin kendi mesajlarında çalışırlar. |
 | `replyInGroups` | Gruplarda cevap vermek için `true` yap (varsayılan kapalı). |
 | `replyToSelfChat` | Self chat'te kendi `.` mesajlarına cevap vermek için `true` kalsın. |
@@ -123,9 +123,17 @@ copy config.example.en.json config.json
 | `backupIntervalHours` | Otomatik yedekler arasındaki saat sayısı (1–168, varsayılan 24). `0` yalnızca elle yedeklemeye izin verir. |
 | `backupKeep` | Otomatik ve elle alınan yedeklerden saklanacak toplam kopya sayısı (1–90, varsayılan 7). |
 | `streamMetrics` | İlk tokenı ölçmek için yanıt akışını kullanır (varsayılan `true`). Uyumlu olmayan sunucularda `false` yap. |
-| `adminEnabled` | İsteğe bağlı yönetim arayüzünü başlatmak için `true` yap (varsayılan kapalı). Yalnızca `127.0.0.1` üzerinde dinler ve `adminToken` ister. |
-| `adminPort` | Yönetim arayüzünün `127.0.0.1` üzerindeki portu (varsayılan 8787). |
+| `adminEnabled` | İsteğe bağlı yönetim arayüzünü başlatmak için `true` yap (varsayılan kapalı). `adminHost` (varsayılan `127.0.0.1`) üzerinde dinler ve `adminToken` ister. |
+| `adminHost` | Yönetim arayüzünün dinleyeceği IPv4 adresi (varsayılan `127.0.0.1`). Uzaktan erişim gerçekten gerekiyorsa bir LAN adresi kullan. |
+| `adminPort` | Yönetim arayüzünün `adminHost` üzerindeki portu (varsayılan 8787). |
 | `adminToken` | Yönetim arayüzü tokenı. Uzun ve rastgele bir değer kullan, gizli tut. Boşsa arayüz başlamaz. |
+| `ftpEnabled` | İsteğe bağlı FTP sunucusunu kapatmak için `false` yap. `ftpPassword` doluysa yönetim arayüzüyle birlikte başlar (varsayılan `true`). |
+| `ftpHost` | FTP dinleme adresi (varsayılan `0.0.0.0`). |
+| `ftpPort` | FTP portu (varsayılan 2121). |
+| `ftpUser` | FTP kullanıcı adı (varsayılan `admin`). |
+| `ftpPassword` | FTP şifresi. Kapalı kalsın istersen boş bırak. `adminToken` değerinden farklı bir değer kullan. |
+| `ftpTls` | FTP için TLS sertifikası kullanmak için `true` yap (varsayılan `true`). Sertifika hazırlanamazsa FTP TLS olmadan çalışır. |
+| `ftpRequireTls` | TLS varsa FTP bağlantılarında TLS istemek için `true` yap (varsayılan `true`). |
 
 Hesap sahibinin adını veya `opContactName` değerini değiştirince `opSystemPrompt` içindeki etiketleri de güncelle (`[SahipAdi]` / `[OpAdi]`).
 Örnek ayar `Alex` ve `Jordan` isimlerini kullanır.
@@ -176,7 +184,7 @@ Log metinleri `config.json` içindeki `texts.logs` bölümünden gelir ve varsay
 - Web aracını denemek için `.hava durumu` yaz.
 - Görüntü modelini denemek için `.` ile başlayan açıklamayla bir fotoğraf gönder.
 - İzinli bir kişiden `.naber` yaz.
-- OP sohbetinde hem OP kişi hem de sen (kendi telefonundan) yazabilirsin. Bot son yazan kişiye cevap verir: `[Sahip]:` sahip modu (bilgisayar araçları açık), `[OP]:` OP kişi kişiliği (bilgisayar araçları kapalı) alır.
+- OP sohbetinde hem OP kişi hem de sen (kendi telefonundan) yazabilirsin. Bot son yazan kişiye cevap verir: `[Sahip]:` sahip modu (bilgisayar araçları açık), `[OP]:` OP kişi kişiliği (bilgisayar araçları kapalı) alır. Model OP kişinin mesajında satır içi `<pc_screenshot />` etiketi yazarsa bot etiketsiz yeniden yazmasını ister; etiket yine gelirse `texts.replies.pcNotAvailable` metnini kullanır.
 
 ## Kurulum sihirbazı ve tanılama
 
@@ -452,7 +460,7 @@ Bunların hepsi `.gitignore` ile dışarıda tutulur. `config.json`, `auth/` ve 
 
 ## Özelleştirme
 
-- **Dil**: botun tüm sabit metinleri `config.json` içindeki `texts` nesnesinden değiştirilebilir: araç açıklamaları ve araç sonuçları (`tools`), log satırları (`logs`), yedek cevaplar (`replies`), sistem promptuna eklenen satırlar (`system`), `recallBlock`, arşiv özeti promptu (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote` ve `repeatRetry`. Yazılmayan anahtarlar Türkçe varsayılanları kullanır. `config.example.en.json` tam bir İngilizce `texts` nesnesi içerir; böylece İngilizce kurulumda her şey İngilizce olur, `config.example.json` ise Türkçe varsayılanları kullanır. Başka diller için promptları ve `texts` nesnesini düzenle. `web.js` içindeki web arama sonuçları ve kaynakları Türkçe kalır.
+- **Dil**: botun tüm sabit metinleri `config.json` içindeki `texts` nesnesinden değiştirilebilir: araç açıklamaları ve araç sonuçları (`tools`), log satırları (`logs`), yedek cevaplar (`replies`, `replies.pcNotAvailable` dahil), sistem promptuna eklenen satırlar (`system`), `recallBlock`, arşiv özeti promptu (`summaryPrompt`, `summaryOldBlock`), `defaultOpTurnNote`, `repeatRetry` ve `pcTagRetry`. Yazılmayan anahtarlar Türkçe varsayılanları kullanır. `config.example.en.json` tam bir İngilizce `texts` nesnesi içerir; böylece İngilizce kurulumda her şey İngilizce olur, `config.example.json` ise Türkçe varsayılanları kullanır. Başka diller için promptları ve `texts` nesnesini düzenle. `web.js` içindeki web arama sonuçları ve kaynakları Türkçe kalır.
 - **Kişilik**: `systemPrompt`, `opSystemPrompt`, `selfSystemPrompt` ve `opTurnNote` alanlarını düzenle.
 - **Varsayılan hava durumu konumu**: şehir adı olmayan hava durumu sorusunda `web.js` İstanbul'u kullanır. `web.js` içindeki `DEFAULT_PLACE` değerini değiştir.
 - **Cevap uzunluğu**: `maxReplyTokens` değerini değiştir. Promptlar da kısa cevap ister.
@@ -474,7 +482,7 @@ Aşağıdaki log satırları varsayılan Türkçe metinlerdir. `config.json` iç
 
 - `pc_run` ve `pc_screenshot` varsayılan olarak kapalıdır. Yalnızca `config.json` içinde `enablePcTools: true` yaptıktan sonra ve yalnızca sahibin kendi mesajlarında çalışırlar (self chat veya OP sohbette kendi mesajların). `pc_run` PowerShell komutlarını senin Windows kullanıcı yetkilerinle çalıştırır. Sahibin WhatsApp hesabını ve `opIds` / `opChatIds` listelerini bilgisayarına tam erişim olarak düşün.
 - `allowedIds` listesini yalnızca güvendiğin kişilerle dolu tut. Liste boşsa bot herkesten gelen `.` mesajlarına cevap verir; başlangıçta uyarı yazar. `opIds` veya `opChatIds` boşsa da başlangıçta uyarı verir.
-- Yönetim arayüzü varsayılan olarak kapalıdır, yalnızca `127.0.0.1` üzerinde dinler ve `adminToken` ister. Tokenı gizli tut ve portu ağa açma; uzaktan erişim için SSH tüneli kullan.
+- Yönetim arayüzü varsayılan olarak kapalıdır, `adminHost` (varsayılan `127.0.0.1`) üzerinde dinler ve `adminToken` ister. Tokenı gizli tut ve portu ağa açma; uzaktan erişim için SSH tüneli kullan.
 - `auth/` klasörü tam bir WhatsApp oturumudur. Paylaşma ve commit etme.
 - Bu köprü yerel model sunucunla konuşur ama web arama sonuçlarını herkese açık servislerden de çeker (Open-Meteo, Bing, Google News, Wikipedia).
 - WhatsApp'ı resmî olmayan kütüphanelerle otomatikleştirmek WhatsApp'ın şartlarına aykırı olabilir. Sorumlu kullan, risk sana aittir.

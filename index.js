@@ -147,6 +147,7 @@ export const DEFAULT_TEXTS = {
     defaultImagePrompt: 'Bu görseli incele ve kısaca anlat.',
     llmFailed: 'Şu an cevap veremiyorum, biraz sonra tekrar dener misin? 🙈',
     emptyAnswer: 'Bir şey diyemedim, tekrar yazar mısın? 🙂',
+    pcNotAvailable: 'Bilgisayarla ilgili bu isteği şu an yerine getiremiyorum, kusura bakma.',
   },
   system: {
     assistantSpeaker: 'Asistan',
@@ -183,6 +184,8 @@ export const DEFAULT_TEXTS = {
     '[Not: Bu mesajı {op} yazdı, {ownerLabel} değil. Sen {ownerLabel}\'in asistanısın, {op} değilsin; cevabı sistem promptundaki kişilik ve üslup kurallarına göre {op}\'ya ver. {op}\'ya "abi" diye hitap etme. Bu cevabın önceki cevaplarına benzemesin; aynı kalıp cümleleri ve aynı emojiyi tekrar etme; {op}\'nın dediğine doğrudan, farklı ve doğal bir karşılık ver.]',
   repeatRetry:
     "Bu cevap önceki cevaplarına çok benzedi. Şimdi {op}'nın son mesajına farklı, doğal ve doğrudan bir cevap yaz; aynı kalıp cümleleri, aynı açılışı ve aynı emojiyi tekrar etme.",
+  pcTagRetry:
+    'Cevabında <pc_screenshot /> etiketi yazma; bu kişinin bilgisayar araçları yok, kibarca yapamayacağını söyle.',
 };
 
 function textValue(pathStr) {
@@ -1213,6 +1216,7 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
   let answer = '';
   let firstTokenMs = null;
   let retriedRepeat = false;
+  let retriedPcTag = false;
   const screenshots = [];
   // Self chat'te ve sahibin kendi mesajlarinda bilgisayar araclari birden fazla adim gerektirebilir; digerlerinde 3 tur yeterli.
   const maxRounds = ownerTurn ? 8 : 3;
@@ -1236,12 +1240,21 @@ async function askLLMInner(jid, pushName, userText, ids, isSelfChat, imageDataUr
       if (!calls.length) {
         const inline = extractInlinePcCalls(contentForHistory);
         contentForHistory = inline.text;
-        if (inline.calls.length && allowPc && PC_TOOLS_ENABLED && screenshots.length === 0) {
+        if (inline.calls.length && allowPc && screenshots.length === 0) {
           calls = inline.calls.map((call, index) => ({
             id: `inline_${round}_${index}`,
             type: 'function',
             function: { name: call.name, arguments: JSON.stringify(call.args) },
           }));
+        } else if (inline.calls.length && isOpTurn) {
+          // Sema mesajinda bilgisayar araci etiketi yazilamaz.
+          if (!retriedPcTag && round < maxRounds - 1) {
+            retriedPcTag = true;
+            messages.push({ role: 'assistant', content: contentForHistory });
+            messages.push({ role: 'user', content: T('pcTagRetry') });
+            continue;
+          }
+          contentForHistory = T('replies.pcNotAvailable');
         }
       }
 

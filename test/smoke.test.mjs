@@ -73,12 +73,21 @@ const server = http.createServer((req, res) => {
       const userMessage = [...body.messages].reverse().find((m) => m.role === 'user');
       const text = typeof userMessage?.content === 'string' ? userMessage.content : '';
       const delay = text.includes('cokyavas') ? 1600 : text.includes('yavas') ? 300 : 20;
+      const userTexts = body.messages
+        .filter((m) => m.role === 'user' && typeof m.content === 'string')
+        .map((m) => m.content)
+        .join('\n');
+      const isRetryNote = text.includes('etiketi yazma');
+      let reply = 'echo:' + text;
+      if (userTexts.includes('ekran-etiket-hep')) reply = '<pc_screenshot />\nHemen alıyorum güzelim.';
+      else if (userTexts.includes('ekran-etiket-once')) reply = isRetryNote ? 'Bunu yapamıyorum canım.' : '<pc_screenshot />\nHemen alıyorum güzelim.';
       requests.push({
         text,
         prefetch: body.max_tokens === 1,
         model: body.model,
         cachePrompt: body.cache_prompt,
         tools: (body.tools || []).map((tool) => tool.function.name),
+        assistantHasTag: body.messages.some((m) => m.role === 'assistant' && /<\s*pc_screenshot\b/i.test(String(m.content || ''))),
       });
       if (body.stream && text === 'speed') {
         const event = data => res.write('data: ' + JSON.stringify(data) + '\n\n');
@@ -109,7 +118,7 @@ const server = http.createServer((req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
-            choices: [{ message: { role: 'assistant', content: 'echo:' + text } }],
+            choices: [{ message: { role: 'assistant', content: reply } }],
             usage: { completion_tokens: 2 },
             timings: { prompt_ms: 17, predicted_ms: 80, predicted_n: 2, predicted_per_second: 12.5, cache_n: 123 },
           })
@@ -286,6 +295,37 @@ test('smoke tests with a fake LLM', async (t) => {
       await send(111, 'naber', { id: 'own1', fromMe: true });
       assert.ok(await waitFor(() => requests.length === 2 && sentTo(111).length === 2));
       assert.ok(requests[1].text.startsWith('[Alex]: naber'));
+    });
+
+    await t.test('Sema inline screenshot tag is retried then falls back safely', async () => {
+      fs.writeFileSync(configFile, JSON.stringify({ ...baseConfig, enablePcTools: true }));
+      m = await importIndex('sema-tag');
+      try {
+        await m.clearChatFromAdmin('111@s.whatsapp.net');
+        requests.length = sent.length = 0;
+        await send(111, 'ekran-etiket-once ekran görüntüsü al', { id: 'tag1', pushName: 'Jordan' });
+        assert.ok(await waitFor(() => sentTo(111).length === 1));
+        const first = requests.filter((r) => !r.prefetch);
+        assert.equal(first.length, 2);
+        assert.ok(first[0].text.includes('ekran-etiket-once'));
+        assert.ok(first[1].text.includes('etiketi yazma'));
+        assert.ok(first.every((r) => !r.assistantHasTag));
+        assert.equal(sentTo(111)[0].text, 'Bunu yapamıyorum canım.');
+        assert.ok(!sentTo(111)[0].text.includes('<pc_screenshot'));
+
+        await m.clearChatFromAdmin('111@s.whatsapp.net');
+        requests.length = sent.length = 0;
+        await send(111, 'ekran-etiket-hep ekran görüntüsü al', { id: 'tag2', pushName: 'Jordan' });
+        assert.ok(await waitFor(() => sentTo(111).length === 1));
+        const second = requests.filter((r) => !r.prefetch);
+        assert.equal(second.length, 2);
+        assert.ok(second[1].text.includes('etiketi yazma'));
+        assert.equal(sentTo(111)[0].text, 'Bilgisayarla ilgili bu isteği şu an yerine getiremiyorum, kusura bakma.');
+        assert.ok(!sentTo(111)[0].text.includes('<pc_screenshot'));
+      } finally {
+        fs.writeFileSync(configFile, JSON.stringify(baseConfig));
+        m = await importIndex('after-sema-tag');
+      }
     });
 
     await t.test('rapid OP and owner messages keep separate authors and permissions', async () => {
