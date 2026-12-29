@@ -486,6 +486,7 @@ The log lines below are the default Turkish texts. If you changed `texts.logs` i
 - The `auth/` folder is a full WhatsApp login session. Do not share or commit it.
 - This bridge talks to your local model server, but it also fetches web search results from public services (Open-Meteo, Bing, Google News, Wikipedia).
 - WhatsApp automation with unofficial libraries can go against WhatsApp's terms. Use it responsibly and at your own risk.
+- To report a security vulnerability, follow [SECURITY.md](SECURITY.md). Do not open a public issue with exploit details.
 
 ## License
 

@@ -97,6 +97,7 @@ const documentedFiles = [
   'ai-wa-api.plist',
   'llama-server.plist',
   '.github/workflows/ci.yml',
+  'SECURITY.md',
 ];
 const docProblems = [];
 for (const file of documentedFiles) {

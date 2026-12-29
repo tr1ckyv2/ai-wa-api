@@ -486,6 +486,7 @@ Aşağıdaki log satırları varsayılan Türkçe metinlerdir. `config.json` iç
 - `auth/` klasörü tam bir WhatsApp oturumudur. Paylaşma ve commit etme.
 - Bu köprü yerel model sunucunla konuşur ama web arama sonuçlarını herkese açık servislerden de çeker (Open-Meteo, Bing, Google News, Wikipedia).
 - WhatsApp'ı resmî olmayan kütüphanelerle otomatikleştirmek WhatsApp'ın şartlarına aykırı olabilir. Sorumlu kullan, risk sana aittir.
+- Güvenlik açığı bildirmek için [SECURITY.md](SECURITY.md) dosyasını izle. Açık istismar ayrıntılarıyla herkese açık bir sorun kaydı açma.
 
 ## Lisans
 
