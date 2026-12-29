@@ -27,6 +27,35 @@ from openjarvis.tools._stubs import BaseTool
 
 logger = logging.getLogger(__name__)
 
+_TIMING_SUM_KEYS = ("cache_n", "prompt_n", "prompt_ms", "predicted_n", "predicted_ms")
+
+
+def _accumulate_timings(total: dict[str, Any], timings: dict[str, Any] | None) -> None:
+    """Add one engine call's llama.cpp-style timings into *total*."""
+    if not isinstance(timings, dict):
+        return
+    for key in _TIMING_SUM_KEYS:
+        value = timings.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            total[key] = total.get(key, 0) + value
+
+
+def _finalize_timings(total: dict[str, Any]) -> dict[str, Any] | None:
+    """Turn summed counters into the llama.cpp timings shape (or None)."""
+    if not total:
+        return None
+    out = dict(total)
+    for n_key, ms_key, rate_key, per_token_key in (
+        ("prompt_n", "prompt_ms", "prompt_per_second", "prompt_per_token_ms"),
+        ("predicted_n", "predicted_ms", "predicted_per_second", "predicted_per_token_ms"),
+    ):
+        n = out.get(n_key, 0)
+        ms = out.get(ms_key, 0)
+        if ms > 0 and n > 0:
+            out[rate_key] = n / (ms / 1000.0)
+            out[per_token_key] = ms / n
+    return out
+
 
 def _protocol_marker_view(text: str) -> str:
     """Mask fenced THOUGHT/INPUT examples without changing character offsets."""
@@ -434,6 +463,7 @@ class OrchestratorAgent(ToolUsingAgent):
         turns = 0
         total_prompt_tokens = 0
         total_completion_tokens = 0
+        total_timings: dict[str, Any] = {}
 
         for _turn in range(self._max_turns):
             turns += 1
@@ -448,10 +478,11 @@ class OrchestratorAgent(ToolUsingAgent):
 
             result = self._generate(messages, **gen_kwargs)
 
-            # Accumulate token usage
+            # Accumulate token usage and engine timings across turns
             usage = result.get("usage", {})
             total_prompt_tokens += usage.get("prompt_tokens", 0)
             total_completion_tokens += usage.get("completion_tokens", 0)
+            _accumulate_timings(total_timings, result.get("timings"))
 
             content = result.get("content", "")
             raw_tool_calls = result.get("tool_calls", [])
@@ -469,6 +500,7 @@ class OrchestratorAgent(ToolUsingAgent):
                         "prompt_tokens": total_prompt_tokens,
                         "completion_tokens": total_completion_tokens,
                         "total_tokens": total_prompt_tokens + total_completion_tokens,
+                        "timings": _finalize_timings(total_timings),
                     },
                 )
 
@@ -607,6 +639,7 @@ class OrchestratorAgent(ToolUsingAgent):
                 "prompt_tokens": total_prompt_tokens,
                 "completion_tokens": total_completion_tokens,
                 "total_tokens": total_prompt_tokens + total_completion_tokens,
+                "timings": _finalize_timings(total_timings),
             },
         )
 

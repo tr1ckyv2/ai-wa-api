@@ -794,6 +794,7 @@ def _handle_agent(
         ],
         usage=usage,
         complexity=complexity_info,
+        timings=result.metadata.get("timings"),
     )
 
 
